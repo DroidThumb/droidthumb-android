@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug-build-only override: distinguishes the side-by-side debug install
+     (…droidthumb.debug) from the release install in the launcher and in
+     Android's Accessibility settings (the service declares no own label, so it
+     inherits the application label). Release keeps the main source set's name. -->
+<resources>
+    <string name="app_name">DroidThumb Dev</string>
+</resources>
