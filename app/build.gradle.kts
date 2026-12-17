@@ -210,7 +210,7 @@ configurations.matching { it.name.startsWith("ktlint") }.configureEach {
 }
 
 android {
-    namespace = "com.danielealbano.androidremotecontrolmcp"
+    namespace = "uk.co.drhconsulting.droidthumb"
     compileSdk = 37
 
     defaultConfig {

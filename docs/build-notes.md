@@ -84,11 +84,11 @@ Built all four flavour/build-type combinations and inspected the actual resolved
 | `assembleFossRelease` | `uk.co.drhconsulting.droidthumb` |
 | `assembleGmsRelease` | `uk.co.drhconsulting.droidthumb` |
 
-Confirmed: release id identical across flavours; debug ids get the per-flavour suffix the comments at `app/build.gradle.kts:254` and `:477-480` describe; `com.danielealbano.androidremotecontrolmcp` does not appear as an `applicationId` anywhere in any built output (it correctly remains only as the `namespace`/Kotlin source package, per commit 800198a's explicit design).
+Confirmed: release id identical across flavours; debug ids get the per-flavour suffix the comments at `app/build.gradle.kts:254` and `:477-480` describe; `uk.co.drhconsulting.droidthumb` does not appear as an `applicationId` anywhere in any built output (it correctly remains only as the `namespace`/Kotlin source package, per commit 800198a's explicit design).
 
 ## Step 4 — install and launch (foss debug)
 
-`adb install -r app-foss-debug.apk` succeeded. `adb shell am start -n uk.co.drhconsulting.droidthumb.foss.debug/com.danielealbano.androidremotecontrolmcp.ui.MainActivity` launched cleanly — confirmed via logcat (`ActivityTaskManager: Displayed ... MainActivity for user 0: +1s569ms`, no `FATAL`/`AndroidRuntime` crash lines) and the process staying alive. Did not grant accessibility or interact further, per instruction — only launched and screenshotted.
+`adb install -r app-foss-debug.apk` succeeded. `adb shell am start -n uk.co.drhconsulting.droidthumb.foss.debug/uk.co.drhconsulting.droidthumb.ui.MainActivity` launched cleanly — confirmed via logcat (`ActivityTaskManager: Displayed ... MainActivity for user 0: +1s569ms`, no `FATAL`/`AndroidRuntime` crash lines) and the process staying alive. Did not grant accessibility or interact further, per instruction — only launched and screenshotted.
 
 **What it shows:** the Server tab, with four dismissable/actionable cards — "Accessibility permission required" (Go to permissions), "Keep the server running" (Disable battery optimization), "Reachable from this device only" (Enable Wi-Fi access — **no "Set up tunnel" option**, confirming the `NetworkAccessSuggestionCard` edit rendered correctly), "Worried about personal data?" (Set up Privacy Mode / Dismiss) — and a Services Status section showing MCP Server and Event Channel both Stopped, each with a Start button. Bottom nav: Server / Settings / About.
 

@@ -228,8 +228,8 @@ Requires a **full git checkout**: a shallow clone or a git-less source tree cann
 ### APK Naming
 
 Attached APKs follow this naming convention:
-- `android-remote-control-mcp-{tag}-debug.apk`
-- `android-remote-control-mcp-{tag}-release.apk`
+- `droidthumb-{tag}-debug.apk`
+- `droidthumb-{tag}-release.apk`
 
 ### Pipeline Behavior
 

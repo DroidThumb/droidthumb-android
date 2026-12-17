@@ -475,7 +475,7 @@ fun `findByText returns matching nodes`() {
 - Environment variables are stored in `.env` (gitignored). See `.env.example` for required variables.
 - **When running tests via Makefile** (`make test-unit`, `make test`): `.env` is sourced automatically if it exists.
 - **When running tests manually** via `./gradlew`: source `.env` first: `set -a && source .env && set +a && ./gradlew :app:test`
-- To run a single test class: `set -a && source .env && set +a && ./gradlew :app:testDebugUnitTest --tests "com.danielealbano.androidremotecontrolmcp.integration.TouchActionIntegrationTest"`
+- To run a single test class: `set -a && source .env && set +a && ./gradlew :app:testDebugUnitTest --tests "uk.co.drhconsulting.droidthumb.integration.TouchActionIntegrationTest"`
 
 ### Fix broken tests rule
 - If you encounter failing tests unrelated to your changes:

@@ -141,15 +141,15 @@ jobs:
             exit 1
           fi
           cp "$debug_apk" \
-            "release-assets/android-remote-control-mcp-${TAG}-debug.apk"
+            "release-assets/droidthumb-${TAG}-debug.apk"
 
           # Release APK may be signed or unsigned depending on keystore config
           if [ -f "app/build/outputs/apk/release/app-release.apk" ]; then
             cp "app/build/outputs/apk/release/app-release.apk" \
-              "release-assets/android-remote-control-mcp-${TAG}-release.apk"
+              "release-assets/droidthumb-${TAG}-release.apk"
           else
             cp "app/build/outputs/apk/release/app-release-unsigned.apk" \
-              "release-assets/android-remote-control-mcp-${TAG}-release.apk"
+              "release-assets/droidthumb-${TAG}-release.apk"
           fi
 
           echo "### Release Assets" >> "$GITHUB_STEP_SUMMARY"
