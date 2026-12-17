@@ -324,7 +324,7 @@ class DeviceTransportClientSignInTest : DeviceTransportClientTestBase() {
         }
 
     @Test
-    fun `a 4004 close before welcome keeps the Rejected behaviour and touches no account state`() =
+    fun `a 4004 close before welcome is not Replaced, keeps reconnecting, and touches no account state`() =
         runBlocking {
             val accountSettings = accountSettingsMock()
             withFakeServer(
@@ -335,9 +335,13 @@ class DeviceTransportClientSignInTest : DeviceTransportClientTestBase() {
             ) { port ->
                 val client = newClient(accountSettings = accountSettings)
                 client.start("127.0.0.1", port, tls = false)
-                // Rejected is transient — the reconnect loop flips straight to Reconnecting after.
-                val rejected = awaitStatus<TransportStatus.Rejected>(client)
-                assertEquals(4004.toShort(), rejected.closeCode)
+                // Rejected lasts microseconds before the loop writes Reconnecting, so a poller can
+                // miss it on a busy machine (failed twice on CI, 17 Dec). Reconnecting is held for
+                // the backoff delay: reaching it means the loop carried on, which a 4004 after
+                // welcome (Replaced, terminal) would not. HandleSessionCloseTest checks the code.
+                val reconnecting = awaitStatus<TransportStatus.Reconnecting>(client)
+                assertTrue(reconnecting.attempt >= 1)
+                assertFalse(client.status.value is TransportStatus.Replaced)
                 coVerify(exactly = 0) { accountSettings.clearAccountId() }
                 coVerify(exactly = 0) { accountSettings.setPendingSignOut(any()) }
                 client.stop()

@@ -838,8 +838,9 @@ private const val PAUSE_HOLD_POLL_INTERVAL_MS = 500L
  *  phone) and no pending flag is left, so the next connection replays nothing. Returns `true` iff
  *  the close was a 4004 after welcome — the caller's reconnect loop stops on it. A top-level
  *  function, not a class member - keeps [DeviceTransportClientImpl] within detekt's per-function
- *  complexity/`TooManyFunctions` limits, same reasoning as [decodeOrNull]. */
-private suspend fun DefaultClientWebSocketSession.handleSessionClose(
+ *  complexity/`TooManyFunctions` limits, same reasoning as [decodeOrNull].
+ *  Internal (not private) so HandleSessionCloseTest can check the close-code mapping directly. */
+internal suspend fun DefaultClientWebSocketSession.handleSessionClose(
     welcomed: Boolean,
     status: MutableStateFlow<TransportStatus>,
     accountSettings: AccountSettings,
