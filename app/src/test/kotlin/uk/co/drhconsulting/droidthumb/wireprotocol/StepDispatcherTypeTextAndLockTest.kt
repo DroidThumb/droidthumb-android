@@ -30,7 +30,9 @@ import uk.co.drhconsulting.droidthumb.services.accessibility.AccessibilityServic
 import uk.co.drhconsulting.droidthumb.services.accessibility.AccessibilityTreeParser
 import uk.co.drhconsulting.droidthumb.services.accessibility.ImeSubmitController
 import uk.co.drhconsulting.droidthumb.services.controlbar.ControlBarCoordinator
+import uk.co.drhconsulting.droidthumb.services.controlbar.ControlBarGeometry
 import uk.co.drhconsulting.droidthumb.services.lockscreen.LockStateProvider
+import uk.co.drhconsulting.droidthumb.services.power.KeepAwakeController
 
 /** `type_text`'s replace/append/submit behaviour and the lock-screen gate. Split out of
  *  [StepDispatcherTest] to keep both classes within detekt's size limits. */
@@ -91,6 +93,8 @@ class StepDispatcherTypeTextAndLockTest {
                 imeSubmitController = imeSubmitController,
                 lockStateProvider = lockStateProvider,
                 controlBarCoordinator = controlBarCoordinator,
+                keepAwakeController = mockk(relaxed = true),
+                controlBarGeometry = mockk(relaxed = true),
             )
 
         coEvery { waitForNodeTool.execute(any()) } returns foundTrue

@@ -1,5 +1,6 @@
 package uk.co.drhconsulting.droidthumb.services.accessibility
 
+import android.graphics.Rect
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -1086,6 +1087,61 @@ class CompactTreeFormatterTest {
             assertEquals(note, formatter.formatMultiWindowPage(snap, 1).lines().first())
             assertEquals(note, formatter.formatMultiWindowPage(snap, 2).lines().first())
             assertEquals(note, formatter.formatMultiWindowPage(snap, 3).lines().first())
+        }
+    }
+
+    // ─────────────────────────────────────────────────────────────────────
+    // control-bar line (A11)
+    // ─────────────────────────────────────────────────────────────────────
+
+    @Nested
+    @DisplayName("control-bar line")
+    inner class ControlBarLine {
+        private fun barBounds(): Rect =
+            Rect().apply {
+                left = 100
+                top = 130
+                right = 1170
+                bottom = 290
+            }
+
+        private fun snapshotOf(result: MultiWindowResult): ScreenStateSnapshot {
+            val total = formatter.countKeptNodes(result)
+            val size = CompactTreeFormatter.PAGE_SIZE
+            val pages = if (total <= 0) 1 else (total + size - 1) / size
+            return ScreenStateSnapshot("snap1", result, defaultScreenInfo, total, pages)
+        }
+
+        @Test
+        @DisplayName("the bar line appears directly after the screen: line with the given bounds")
+        fun barLineAppearsAfterScreenLine() {
+            val result = PaginationTestTrees.result(PaginationTestTrees.keptNodeWindow(10))
+            val output = formatter.formatMultiWindow(result, defaultScreenInfo, barBounds())
+            val lines = output.lines()
+            val screenIndex = lines.indexOfFirst { it.startsWith("screen:") }
+            assertEquals(
+                "droidthumb_bar:100,130,1170,290" + CompactTreeFormatter.BAR_LINE_SUFFIX,
+                lines[screenIndex + 1],
+            )
+        }
+
+        @Test
+        @DisplayName("no bar line with null bounds")
+        fun noBarLineWithNullBounds() {
+            val result = PaginationTestTrees.result(PaginationTestTrees.keptNodeWindow(10))
+            val output = formatter.formatMultiWindow(result, defaultScreenInfo)
+            assertFalse(output.contains("droidthumb_bar:"))
+        }
+
+        @Test
+        @DisplayName("page 1 of a fresh paged read carries the bar line; cursor pages do not")
+        fun barLineOnFreshPageOneOnly() {
+            val window = PaginationTestTrees.keptNodeWindow(250)
+            val snap = snapshotOf(PaginationTestTrees.result(window))
+            val page1 = formatter.formatMultiWindowPage(snap, 1, barBounds())
+            assertTrue(page1.contains("droidthumb_bar:100,130,1170,290"))
+            val page2 = formatter.formatMultiWindowPage(snap, 2)
+            assertFalse(page2.contains("droidthumb_bar:"))
         }
     }
 }

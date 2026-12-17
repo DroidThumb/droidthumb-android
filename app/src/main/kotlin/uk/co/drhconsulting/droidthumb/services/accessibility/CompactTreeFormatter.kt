@@ -1,5 +1,6 @@
 package uk.co.drhconsulting.droidthumb.services.accessibility
 
+import android.graphics.Rect
 import javax.inject.Inject
 
 /**
@@ -14,6 +15,7 @@ import javax.inject.Inject
  * - Line 4: `note:offscreen items require scroll_to_node before interaction`
  * - Line 5: `app:<package> activity:<activity>`
  * - Line 6: `screen:<w>x<h> density:<dpi> orientation:<orientation>`
+ * - Line 6b (only when a control-bar rectangle is supplied): `droidthumb_bar:<l>,<t>,<r>,<b> ...`
  * - Line 7: TSV header: `node_id\tclass\ttext\tdesc\tres_id\tbounds\tflags`
  * - Lines 8+: one TSV row per kept node (flat, no depth)
  * - Line N: `hierarchy:`
@@ -132,10 +134,15 @@ class CompactTreeFormatter
          *
          * Each window gets its own section with a header line containing window metadata,
          * followed by a TSV column header and element rows.
+         *
+         * [barBounds], when non-null, adds the `droidthumb_bar:` line directly after the
+         * `screen:` line (A11): the control bar is drawn over the app but never appears in
+         * screenshots, so the model is told where it is.
          */
         fun formatMultiWindow(
             result: MultiWindowResult,
             screenInfo: ScreenInfo,
+            barBounds: Rect? = null,
         ): String {
             val sb = StringBuilder()
 
@@ -155,6 +162,7 @@ class CompactTreeFormatter
                 "screen:${screenInfo.width}x${screenInfo.height} " +
                     "density:${screenInfo.densityDpi} orientation:${screenInfo.orientation}",
             )
+            appendBarLine(sb, barBounds)
 
             // Per-window sections
             for (windowData in result.windows) {
@@ -207,6 +215,15 @@ class CompactTreeFormatter
                     append("\nnote:third-party overlay — ignore unless it blocks the target")
                 }
             }
+
+        /** Appends the `droidthumb_bar:` line (A11) when [barBounds] is non-null; no line when it
+         *  is null. */
+        internal fun appendBarLine(
+            sb: StringBuilder,
+            barBounds: Rect?,
+        ) {
+            if (barBounds != null) sb.appendLine(barLine(barBounds))
+        }
 
         /**
          * Determines whether a node should be included in the compact output.
@@ -321,6 +338,19 @@ class CompactTreeFormatter
             const val PAGE_SIZE = 200
             private const val SEP = "\t"
             const val COLUMN_SEPARATOR = "\t"
+
+            /** The `droidthumb_bar:` line's explanatory suffix (A11) - the control bar is drawn
+             *  over the app but never appears in screenshots, and taps there still reach the app. */
+            const val BAR_LINE_SUFFIX =
+                " (DroidThumb's control bar: drawn over the app, not in screenshots; " +
+                    "taps there still reach the app)"
+
+            /** The `droidthumb_bar:` line for [bounds], inserted directly after the `screen:` line
+             *  of a fresh screen-state read (A11). */
+            fun barLine(bounds: Rect): String =
+                "droidthumb_bar:${bounds.left},${bounds.top},${bounds.right},${bounds.bottom}" +
+                    BAR_LINE_SUFFIX
+
             const val DEGRADATION_NOTE =
                 "note:DEGRADED — multi-window unavailable, only active window reported"
             const val NULL_VALUE = "-"
@@ -385,6 +415,7 @@ internal fun CompactTreeFormatter.countKeptNodes(result: MultiWindowResult): Int
 internal fun CompactTreeFormatter.formatMultiWindowPage(
     snapshot: ScreenStateSnapshot,
     page: Int,
+    barBounds: Rect? = null,
 ): String {
     val result = snapshot.result
     val screenInfo = snapshot.screenInfo
@@ -402,6 +433,7 @@ internal fun CompactTreeFormatter.formatMultiWindowPage(
         "screen:${screenInfo.width}x${screenInfo.height} " +
             "density:${screenInfo.densityDpi} orientation:${screenInfo.orientation}",
     )
+    appendBarLine(sb, barBounds)
     sb.appendLine(
         "page:$page/${snapshot.totalPages} snapshot:${snapshot.id} " +
             "nodes:${startIndex + 1}-$endIndexExclusive/${snapshot.totalKeptNodes}",

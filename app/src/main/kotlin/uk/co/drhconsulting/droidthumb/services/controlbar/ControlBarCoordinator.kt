@@ -1,7 +1,6 @@
 package uk.co.drhconsulting.droidthumb.services.controlbar
 
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -10,7 +9,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import uk.co.drhconsulting.droidthumb.data.repository.SettingsRepository
 import uk.co.drhconsulting.droidthumb.di.ApplicationScope
@@ -30,9 +28,10 @@ interface CurrentForegroundAppProvider {
  * the single current-step cancellation hook Stop uses.
  *
  * Session-start heuristic (client-side only, no server/protocol involvement): a step is a new
- * session when idle for >= [SESSION_IDLE_THRESHOLD_MS] or no session is currently shown. A 30s
- * timer, reset on every step, auto-ends the session with no summary if neither `task_done` nor a
- * new step arrives in time (plan 71 US1).
+ * session when idle for >= [SESSION_IDLE_TIMEOUT_MS] or no session is currently shown. A
+ * [SESSION_IDLE_TIMEOUT_MS] timer, reset on every step (including `read_screen` via
+ * [touchSession]), auto-ends the session with no summary if neither `task_done` nor a new step
+ * arrives in time (plan 71 US1; A10 raised both to the same 3-minute session length).
  */
 @Singleton
 @Suppress("TooManyFunctions") // one cohesive state machine; each method is a single, small, named transition
@@ -73,15 +72,6 @@ class ControlBarCoordinator
 
         @Volatile
         private var currentStepCancel: (() -> Unit)? = null
-
-        /** Set by [McpAccessibilityService]'s own overlay setup once the bar view exists; null
-         *  until then, and [setBarTouchable] is a safe no-op while null. Lets
-         *  [uk.co.drhconsulting.droidthumb.wireprotocol.StepDispatcher] make the bar
-         *  briefly pass-through around a raw-coordinate gesture dispatch (plan 71's "touch
-         *  passthrough during a gesture" decision) without this class needing any WindowManager
-         *  dependency of its own. */
-        @Volatile
-        private var barTouchToggle: ((Boolean) -> Unit)? = null
 
         // Session-open bookkeeping independent of pause: what the bar shows when NOT paused.
         private val sessionShownState = MutableStateFlow<ControlBarState>(ControlBarState.Hidden)
@@ -128,7 +118,7 @@ class ControlBarCoordinator
 
             val wasOpen = sessionShownState.value is ControlBarState.Running
             val returnTarget =
-                if (!wasOpen || idleGapMs >= SESSION_IDLE_THRESHOLD_MS) {
+                if (!wasOpen || idleGapMs >= SESSION_IDLE_TIMEOUT_MS) {
                     foregroundAppProvider.current()
                 } else {
                     (sessionShownState.value as? ControlBarState.Running)?.returnTarget
@@ -137,6 +127,29 @@ class ControlBarCoordinator
 
             val caption = stepCaption(op, params) { pkg -> appLabelResolver.labelFor(pkg) }
             sessionShownState.value = ControlBarState.Running(caption, returnTarget)
+            armFallbackEndTimer()
+        }
+
+        /** Called by [uk.co.drhconsulting.droidthumb.wireprotocol.StepDispatcher] for
+         *  `read_screen`, immediately after the lock check: reading the screen is session activity
+         *  too, so it keeps an open session alive and opens one when none is running. When a
+         *  session is [ControlBarState.Running], its caption and return target are kept as-is and
+         *  only the timers and [lastStepAtMs] are refreshed (exactly what [beginStep] does to
+         *  them); otherwise a new session is started exactly like [beginStep] starts one, with
+         *  the fixed [LOOKING_AT_SCREEN_CAPTION]. [nowMs] exists for the same reason as
+         *  [beginStep]'s. */
+        fun touchSession(nowMs: Long = System.currentTimeMillis()) {
+            lastStepAtMs = nowMs
+            cancelFallbackEndTimer()
+            cancelEndedAutoCloseTimer() // a new session starting must never be hidden by a stale Ended-dismiss timer
+
+            val current = sessionShownState.value as? ControlBarState.Running
+            sessionShownState.value =
+                if (current != null) {
+                    ControlBarState.Running(current.caption, current.returnTarget)
+                } else {
+                    ControlBarState.Running(LOOKING_AT_SCREEN_CAPTION, foregroundAppProvider.current())
+                }
             armFallbackEndTimer()
         }
 
@@ -150,12 +163,12 @@ class ControlBarCoordinator
             fallbackArmToken = token
             fallbackEndJob =
                 scope.launch {
-                    delay(SESSION_FALLBACK_END_MS)
+                    delay(SESSION_IDLE_TIMEOUT_MS)
                     taskDone(summary = null)
                 }
             // AlarmManager backstop alongside the coroutine above - see
             // ControlBarTimeoutScheduler's doc comment for why both exist.
-            timeoutScheduler.scheduleFallbackEnd(SESSION_FALLBACK_END_MS, token)
+            timeoutScheduler.scheduleFallbackEnd(SESSION_IDLE_TIMEOUT_MS, token)
         }
 
         /** Cancels both the coroutine and the AlarmManager backstop, AND invalidates
@@ -231,35 +244,6 @@ class ControlBarCoordinator
             currentStepCancel = cancel
         }
 
-        /** Called once by the overlay setup; see [barTouchToggle]. */
-        fun registerBarTouchToggle(toggle: (Boolean) -> Unit) {
-            barTouchToggle = toggle
-        }
-
-        /** Briefly makes the bar pass-through (or restores it) around a raw-coordinate gesture
-         *  dispatch - see [barTouchToggle]. A safe no-op before the overlay exists.
-         *
-         *  `suspend` + [withContext] (round 3 phone-feedback regression): [barTouchToggle] is
-         *  [McpAccessibilityService.setBarTouchable], which calls `WindowManager.updateViewLayout`
-         *  directly - a real Android `View`/window operation that MUST run on the thread that
-         *  created the view hierarchy. The caller here
-         *  ([uk.co.drhconsulting.droidthumb.wireprotocol.StepDispatcher.tapAtCoordinate])
-         *  runs on the step-dispatch path's own background dispatcher, NOT the main thread - found
-         *  live on a real OnePlus: every tap (and, transitively, every step sharing that session's
-         *  overlay state) failed with "Only the original thread that created a view hierarchy can
-         *  touch its views". `withContext(Dispatchers.Main)` both fixes that directly AND
-         *  serializes this call against [McpAccessibilityService]'s own main-thread-confined
-         *  overlay add/remove collector, eliminating a second, subtler hazard: a background-thread
-         *  touchability toggle racing a same-moment Stop/session-end that is concurrently removing
-         *  the very view this call reads - the most plausible explanation for "the bar/glow
-         *  sometimes never dismisses", also reported this round. This function returning only
-         *  after the toggle has actually applied (not fire-and-forget) is required for
-         *  correctness: the caller dispatches the real touch immediately after, which must land
-         *  only once the window is actually pass-through. */
-        suspend fun setBarTouchable(touchable: Boolean) {
-            withContext(Dispatchers.Main) { barTouchToggle?.invoke(touchable) }
-        }
-
         fun clearCurrentStep() {
             currentStepCancel = null
         }
@@ -304,8 +288,15 @@ class ControlBarCoordinator
              *  ever been armed - [armTokenSeq] starts real tokens at `1`, so this never matches a
              *  real arm. */
             private const val NO_ARM_TOKEN = 0L
-            internal const val SESSION_IDLE_THRESHOLD_MS = 120_000L
-            internal const val SESSION_FALLBACK_END_MS = 30_000L
+
+            /** One session length for the bar: a session ends on a real `task_done` step, the
+             *  bar's Stop, or this long with no step (including `read_screen`) from the AI -
+             *  used both by the new-session idle heuristic and the fallback end timer
+             *  (coroutine and AlarmManager backstop). */
+            internal const val SESSION_IDLE_TIMEOUT_MS = 180_000L
+
+            /** Caption [touchSession] opens a session with when `read_screen` starts one. */
+            internal const val LOOKING_AT_SCREEN_CAPTION = "Looking at the screen…"
 
             /** How long the Done bar stays up before auto-dismissing (founder phone-test
              *  feedback round 2). */

@@ -7,7 +7,9 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /** Human, present-progressive caption for one wire `op`/`params` pair - `read_screen` is
- *  deliberately never passed here (plan 71's "captions update on action ops only"). [appLabel]
+ *  deliberately never passed here: it is session activity (A10) but carries no action to
+ *  describe, so [uk.co.drhconsulting.droidthumb.services.controlbar.ControlBarCoordinator.touchSession]
+ *  keeps or opens the session without changing the caption. [appLabel]
  *  resolves a package name to its launcher label, falling back to the package name itself. */
 fun stepCaption(
     op: String,
