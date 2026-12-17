@@ -221,4 +221,340 @@ class SelectorMatchingTest {
     fun `findNodeAtPoint returns null outside every window's bounds`() {
         assertNull(findNodeAtPoint(windows, 5000, 5000))
     }
+
+    // ── findClickTarget ─────────────────────────────────────────────────────
+
+    /** root → outer (clickable, same bounds as root → ineligible) → row (clickable) → label. */
+    private val clickableRowTree =
+        AccessibilityNodeData(
+            id = "root",
+            className = "android.widget.FrameLayout",
+            bounds = BoundsData(0, 0, 1080, 2400),
+            visible = true,
+            clickable = true,
+            children =
+                listOf(
+                    AccessibilityNodeData(
+                        id = "outer",
+                        className = "android.widget.FrameLayout",
+                        bounds = BoundsData(0, 0, 1080, 2400),
+                        visible = true,
+                        clickable = true,
+                        enabled = true,
+                        children =
+                            listOf(
+                                AccessibilityNodeData(
+                                    id = "row",
+                                    className = "android.widget.LinearLayout",
+                                    bounds = BoundsData(0, 500, 1080, 600),
+                                    visible = true,
+                                    clickable = true,
+                                    enabled = true,
+                                    children =
+                                        listOf(
+                                            AccessibilityNodeData(
+                                                id = "row_label",
+                                                className = "android.widget.TextView",
+                                                text = "Timer",
+                                                bounds = BoundsData(0, 500, 1080, 600),
+                                                visible = true,
+                                            ),
+                                        ),
+                                ),
+                            ),
+                    ),
+                ),
+        )
+
+    private fun singleWindow(tree: AccessibilityNodeData) =
+        listOf(
+            WindowData(
+                windowId = 0,
+                windowType = "APPLICATION",
+                packageName = "com.example",
+                layer = 0,
+                focused = true,
+                tree = tree,
+            ),
+        )
+
+    @Test
+    fun `findClickTarget returns the node itself when clickable`() {
+        val target = findClickTarget(singleWindow(clickableRowTree), "row")
+        assertEquals(ClickTarget.Node("row"), target)
+    }
+
+    @Test
+    fun `findClickTarget returns the clickable row for a label inside it`() {
+        val target = findClickTarget(singleWindow(clickableRowTree), "row_label")
+        assertEquals(ClickTarget.Node("row"), target)
+    }
+
+    @Test
+    fun `findClickTarget returns the nearer of two clickable ancestors`() {
+        val tree =
+            AccessibilityNodeData(
+                id = "root",
+                bounds = BoundsData(0, 0, 1080, 2400),
+                visible = true,
+                children =
+                    listOf(
+                        AccessibilityNodeData(
+                            id = "outer_row",
+                            bounds = BoundsData(0, 0, 1080, 800),
+                            visible = true,
+                            clickable = true,
+                            enabled = true,
+                            children =
+                                listOf(
+                                    AccessibilityNodeData(
+                                        id = "inner_row",
+                                        bounds = BoundsData(0, 0, 1080, 400),
+                                        visible = true,
+                                        clickable = true,
+                                        enabled = true,
+                                        children =
+                                            listOf(
+                                                AccessibilityNodeData(
+                                                    id = "leaf",
+                                                    bounds = BoundsData(0, 0, 100, 100),
+                                                    visible = true,
+                                                ),
+                                            ),
+                                    ),
+                                ),
+                        ),
+                    ),
+            )
+        val target = findClickTarget(singleWindow(tree), "leaf")
+        assertEquals(ClickTarget.Node("inner_row"), target)
+    }
+
+    @Test
+    fun `findClickTarget skips a disabled clickable ancestor`() {
+        val tree =
+            AccessibilityNodeData(
+                id = "root",
+                bounds = BoundsData(0, 0, 1080, 2400),
+                visible = true,
+                children =
+                    listOf(
+                        AccessibilityNodeData(
+                            id = "disabled_row",
+                            bounds = BoundsData(0, 0, 1080, 400),
+                            visible = true,
+                            clickable = true,
+                            enabled = false,
+                            children =
+                                listOf(
+                                    AccessibilityNodeData(
+                                        id = "enabled_row",
+                                        bounds = BoundsData(0, 0, 1080, 200),
+                                        visible = true,
+                                        clickable = true,
+                                        enabled = true,
+                                        children =
+                                            listOf(
+                                                AccessibilityNodeData(
+                                                    id = "leaf",
+                                                    bounds = BoundsData(0, 0, 100, 100),
+                                                    visible = true,
+                                                ),
+                                            ),
+                                    ),
+                                ),
+                        ),
+                    ),
+            )
+        val target = findClickTarget(singleWindow(tree), "leaf")
+        assertEquals(ClickTarget.Node("enabled_row"), target)
+    }
+
+    @Test
+    fun `findClickTarget skips a clickable ancestor whose bounds do not contain the node's centre`() {
+        val tree =
+            AccessibilityNodeData(
+                id = "root",
+                bounds = BoundsData(0, 0, 1080, 2400),
+                visible = true,
+                children =
+                    listOf(
+                        AccessibilityNodeData(
+                            id = "distant_row",
+                            // Does not contain (50, 50), the leaf's centre.
+                            bounds = BoundsData(2000, 2000, 2100, 2100),
+                            visible = true,
+                            clickable = true,
+                            enabled = true,
+                            children =
+                                listOf(
+                                    AccessibilityNodeData(
+                                        id = "near_row",
+                                        bounds = BoundsData(0, 0, 1080, 200),
+                                        visible = true,
+                                        clickable = true,
+                                        enabled = true,
+                                        children =
+                                            listOf(
+                                                AccessibilityNodeData(
+                                                    id = "leaf",
+                                                    bounds = BoundsData(0, 0, 100, 100),
+                                                    visible = true,
+                                                ),
+                                            ),
+                                    ),
+                                ),
+                        ),
+                    ),
+            )
+        val target = findClickTarget(singleWindow(tree), "leaf")
+        assertEquals(ClickTarget.Node("near_row"), target)
+    }
+
+    @Test
+    fun `findClickTarget never returns the window root or a whole-window ancestor`() {
+        // Both the root and "panel" (same bounds as the root) are clickable+enabled and contain
+        // the label's centre — neither is eligible, so the answer is None.
+        val tree =
+            AccessibilityNodeData(
+                id = "root",
+                bounds = BoundsData(0, 0, 1080, 2400),
+                visible = true,
+                clickable = true,
+                enabled = true,
+                children =
+                    listOf(
+                        AccessibilityNodeData(
+                            id = "panel",
+                            bounds = BoundsData(0, 0, 1080, 2400),
+                            visible = true,
+                            clickable = true,
+                            enabled = true,
+                            children =
+                                listOf(
+                                    AccessibilityNodeData(
+                                        id = "label",
+                                        bounds = BoundsData(10, 20, 30, 50),
+                                        visible = true,
+                                    ),
+                                ),
+                        ),
+                    ),
+            )
+        val target = findClickTarget(singleWindow(tree), "label")
+        assertEquals(ClickTarget.None(centreX = 20, centreY = 35, emptyBounds = false), target)
+    }
+
+    @Test
+    fun `findClickTarget returns None with the node's centre when no clickable ancestor exists`() {
+        val tree =
+            AccessibilityNodeData(
+                id = "root",
+                bounds = BoundsData(0, 0, 1080, 2400),
+                visible = true,
+                children =
+                    listOf(
+                        AccessibilityNodeData(
+                            id = "label",
+                            bounds = BoundsData(10, 20, 30, 50),
+                            visible = true,
+                        ),
+                    ),
+            )
+        val target = findClickTarget(singleWindow(tree), "label")
+        assertEquals(ClickTarget.None(centreX = 20, centreY = 35, emptyBounds = false), target)
+    }
+
+    @Test
+    fun `findClickTarget returns None with emptyBounds for zero-height bounds`() {
+        val tree =
+            AccessibilityNodeData(
+                id = "root",
+                bounds = BoundsData(0, 0, 1080, 2400),
+                visible = true,
+                children =
+                    listOf(
+                        AccessibilityNodeData(
+                            id = "ghost",
+                            bounds = BoundsData(0, 100, 100, 100),
+                            visible = true,
+                        ),
+                    ),
+            )
+        val target = findClickTarget(singleWindow(tree), "ghost")
+        assertEquals(ClickTarget.None(centreX = 50, centreY = 100, emptyBounds = true), target)
+    }
+
+    @Test
+    fun `findClickTarget throws NodeNotFound for an unknown id`() {
+        assertThrows<McpToolException.NodeNotFound> {
+            findClickTarget(singleWindow(clickableRowTree), "nope")
+        }
+    }
+
+    // ── resolveSelectorNodeId text/content_desc fallback ────────────────────
+
+    @Test
+    fun `text selector falls back to content_desc when no text matches`() {
+        // "close" has text "X" but contentDescription "Close dialog".
+        val id = resolveSelectorNodeId(windows, finder, selector("text" to "Close dialog"))
+        assertEquals("close", id)
+    }
+
+    @Test
+    fun `content_desc selector falls back to text when no content_desc matches`() {
+        // "submit" has no contentDescription, only text "Submit Now".
+        val id = resolveSelectorNodeId(windows, finder, selector("content_desc" to "Submit Now"))
+        assertEquals("submit", id)
+    }
+
+    @Test
+    fun `primary field wins over the fallback even when the other field would match a different node`() {
+        // "close" matches by text "X"; the fallback (content_desc) would also match "close",
+        // but the primary search's own result must be used.
+        val id = resolveSelectorNodeId(windows, finder, selector("text" to "X"))
+        assertEquals("close", id)
+    }
+
+    @Test
+    fun `resource_id never falls back to content_desc`() {
+        val exception =
+            assertThrows<McpToolException.NodeNotFound> {
+                resolveSelectorNodeId(windows, finder, selector("resource_id" to "com.app:id/nope"))
+            }
+        assertTrue(exception.message?.contains("(also checked") != true)
+    }
+
+    @Test
+    fun `class_name never falls back to text`() {
+        val exception =
+            assertThrows<McpToolException.NodeNotFound> {
+                resolveSelectorNodeId(windows, finder, selector("class_name" to "android.widget.Nope"))
+            }
+        assertTrue(exception.message?.contains("(also checked") != true)
+    }
+
+    @Test
+    fun `error mentions the also-checked field when both label fields are empty`() {
+        val exception =
+            assertThrows<McpToolException.NodeNotFound> {
+                resolveSelectorNodeId(windows, finder, selector("text" to "zzz"))
+            }
+        assertEquals(
+            "No node matched selector {text: \"zzz\"} (also checked content_desc)",
+            exception.message,
+        )
+    }
+
+    @Test
+    fun `error mentions the also-checked field with the index suffix for a content_desc selector`() {
+        val exception =
+            assertThrows<McpToolException.NodeNotFound> {
+                resolveSelectorNodeId(windows, finder, selector("content_desc" to "zzz", "index" to 2))
+            }
+        assertEquals(
+            "No node matched selector {content_desc: \"zzz\"} (also checked text) at index 2 (0 match(es) found)",
+            exception.message,
+        )
+    }
 }
