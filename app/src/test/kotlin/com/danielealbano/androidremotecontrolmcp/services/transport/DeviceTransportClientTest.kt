@@ -154,7 +154,7 @@ class DeviceTransportClientTest : DeviceTransportClientTestBase() {
         }
 
     @Test
-    fun `server closes with 4001 before welcome, status becomes Rejected with that code`() =
+    fun `server closes with 4001 before welcome, the reconnect loop carries on`() =
         runBlocking {
             withFakeServer(
                 handler = {
@@ -164,10 +164,13 @@ class DeviceTransportClientTest : DeviceTransportClientTestBase() {
             ) { port ->
                 val client = newClient()
                 client.start("127.0.0.1", port, tls = false)
-                // Rejected is transient here — the reconnect loop flips straight to Reconnecting
-                // right after, with no delay before that write on the very first retry.
-                val rejected = awaitStatus<TransportStatus.Rejected>(client)
-                assertEquals(4001.toShort(), rejected.closeCode)
+                // Rejected lasts microseconds before the loop writes Reconnecting, so a poller can
+                // miss it on a busy machine (failed twice on CI, 17 Dec). Reconnecting is held for
+                // the backoff delay: reaching it means the loop carried on, which a Replaced close
+                // would not. HandleSessionCloseTest checks the code.
+                val reconnecting = awaitStatus<TransportStatus.Reconnecting>(client)
+                assertTrue(reconnecting.attempt >= 1)
+                assertFalse(client.status.value is TransportStatus.Replaced)
                 client.stop()
             }
         }
