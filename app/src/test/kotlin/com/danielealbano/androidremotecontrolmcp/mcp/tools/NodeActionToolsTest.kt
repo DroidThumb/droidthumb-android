@@ -392,6 +392,9 @@ class NodeActionToolsTest {
                 every {
                     mockElementFinder.findElements(sampleWindows, FindBy.TEXT, "Nope", false)
                 } returns emptyList()
+                every {
+                    mockElementFinder.findElements(sampleWindows, FindBy.CONTENT_DESC, "Nope", false)
+                } returns emptyList()
                 val params = buildJsonObject { put("selector", buildJsonObject { put("text", "Nope") }) }
 
                 assertThrows<McpToolException.NodeNotFound> { tool.execute(params) }
@@ -423,6 +426,196 @@ class NodeActionToolsTest {
                 val params = buildJsonObject {}
 
                 assertThrows<McpToolException.InvalidParams> { tool.execute(params) }
+            }
+
+        /** root → row (clickable, enabled) → label (the selector's match, not clickable). */
+        private val labelInRowTree =
+            AccessibilityNodeData(
+                id = "root_a9",
+                className = "android.widget.FrameLayout",
+                bounds = BoundsData(0, 0, 1080, 2400),
+                visible = true,
+                children =
+                    listOf(
+                        AccessibilityNodeData(
+                            id = "row_a9",
+                            className = "android.widget.LinearLayout",
+                            bounds = BoundsData(0, 0, 1080, 200),
+                            visible = true,
+                            clickable = true,
+                            enabled = true,
+                            children =
+                                listOf(
+                                    AccessibilityNodeData(
+                                        id = "label_a9",
+                                        className = "android.widget.TextView",
+                                        text = "Timer",
+                                        bounds = BoundsData(0, 0, 1080, 200),
+                                        visible = true,
+                                    ),
+                                ),
+                        ),
+                    ),
+            )
+
+        private val labelInRowWindows =
+            listOf(
+                WindowData(
+                    windowId = 0,
+                    windowType = "APPLICATION",
+                    packageName = "com.example",
+                    title = "Test",
+                    activityName = ".Main",
+                    layer = 0,
+                    focused = true,
+                    tree = labelInRowTree,
+                ),
+            )
+
+        @Test
+        fun `clicks the nearest clickable parent when the resolved node is not clickable`() =
+            runTest {
+                every { mockTreeParser.parseTree(mockRootNode, "root_w0", any()) } returns labelInRowTree
+                every {
+                    mockElementFinder.findElements(labelInRowWindows, FindBy.TEXT, "Timer", false)
+                } returns
+                    listOf(
+                        ElementInfo(
+                            id = "label_a9",
+                            text = "Timer",
+                            bounds = labelInRowTree.children[0].bounds,
+                            visible = true,
+                        ),
+                    )
+                coEvery { mockActionExecutor.clickNode("row_a9", labelInRowWindows) } returns Result.success(Unit)
+                val params = buildJsonObject { put("selector", buildJsonObject { put("text", "Timer") }) }
+
+                val result = tool.execute(params)
+
+                coVerify { mockActionExecutor.clickNode("row_a9", labelInRowWindows) }
+                coVerify(exactly = 0) { mockActionExecutor.clickNode("label_a9", any()) }
+                assertTrue(extractTextContent(result).contains("Click performed"))
+            }
+
+        @Test
+        fun `fails with the node's centre when no clickable parent exists`() =
+            runTest {
+                val bareTree =
+                    AccessibilityNodeData(
+                        id = "root_bare",
+                        className = "android.widget.FrameLayout",
+                        bounds = BoundsData(0, 0, 1080, 2400),
+                        visible = true,
+                        children =
+                            listOf(
+                                AccessibilityNodeData(
+                                    id = "lonely",
+                                    className = "android.widget.TextView",
+                                    text = "Lonely",
+                                    bounds = BoundsData(10, 20, 30, 50),
+                                    visible = true,
+                                ),
+                            ),
+                    )
+                val bareWindows =
+                    listOf(
+                        WindowData(
+                            windowId = 0,
+                            windowType = "APPLICATION",
+                            packageName = "com.example",
+                            title = "Test",
+                            activityName = ".Main",
+                            layer = 0,
+                            focused = true,
+                            tree = bareTree,
+                        ),
+                    )
+                every { mockTreeParser.parseTree(mockRootNode, "root_w0", any()) } returns bareTree
+                every {
+                    mockElementFinder.findElements(bareWindows, FindBy.TEXT, "Lonely", false)
+                } returns
+                    listOf(
+                        ElementInfo(
+                            id = "lonely",
+                            text = "Lonely",
+                            bounds = BoundsData(10, 20, 30, 50),
+                            visible = true,
+                        ),
+                    )
+                every {
+                    mockElementFinder.findElements(bareWindows, FindBy.CONTENT_DESC, "Lonely", false)
+                } returns emptyList()
+                val params = buildJsonObject { put("selector", buildJsonObject { put("text", "Lonely") }) }
+
+                val exception =
+                    assertThrows<McpToolException.ActionFailed> { tool.execute(params) }
+
+                coVerify(exactly = 0) { mockActionExecutor.clickNode(any(), any()) }
+                assertEquals(
+                    "Node 'lonely' is not clickable and has no clickable parent; " +
+                        "tap its centre instead: at {x: 20, y: 35}",
+                    exception.message,
+                )
+            }
+
+        @Test
+        fun `fails with the off-screen message when the node's bounds are empty`() =
+            runTest {
+                val ghostTree =
+                    AccessibilityNodeData(
+                        id = "root_ghost",
+                        className = "android.widget.FrameLayout",
+                        bounds = BoundsData(0, 0, 1080, 2400),
+                        visible = true,
+                        children =
+                            listOf(
+                                AccessibilityNodeData(
+                                    id = "ghost",
+                                    className = "android.widget.TextView",
+                                    text = "Ghost",
+                                    bounds = BoundsData(0, 100, 100, 100),
+                                    visible = true,
+                                ),
+                            ),
+                    )
+                val ghostWindows =
+                    listOf(
+                        WindowData(
+                            windowId = 0,
+                            windowType = "APPLICATION",
+                            packageName = "com.example",
+                            title = "Test",
+                            activityName = ".Main",
+                            layer = 0,
+                            focused = true,
+                            tree = ghostTree,
+                        ),
+                    )
+                every { mockTreeParser.parseTree(mockRootNode, "root_w0", any()) } returns ghostTree
+                every {
+                    mockElementFinder.findElements(ghostWindows, FindBy.TEXT, "Ghost", false)
+                } returns
+                    listOf(
+                        ElementInfo(
+                            id = "ghost",
+                            text = "Ghost",
+                            bounds = BoundsData(0, 100, 100, 100),
+                            visible = true,
+                        ),
+                    )
+                every {
+                    mockElementFinder.findElements(ghostWindows, FindBy.CONTENT_DESC, "Ghost", false)
+                } returns emptyList()
+                val params = buildJsonObject { put("selector", buildJsonObject { put("text", "Ghost") }) }
+
+                val exception =
+                    assertThrows<McpToolException.ActionFailed> { tool.execute(params) }
+
+                assertEquals(
+                    "Node 'ghost' is not clickable and has no clickable parent; " +
+                        "it may be off screen: scroll_find it first",
+                    exception.message,
+                )
             }
     }
 
@@ -755,6 +948,9 @@ class NodeActionToolsTest {
                     attempt++
                     if (attempt < 3) emptyList() else listOf(sampleElementInfo)
                 }
+                every {
+                    mockElementFinder.findElements(sampleWindows, FindBy.CONTENT_DESC, "Loaded", false)
+                } returns emptyList()
                 every { mockElementFinder.findNodeById(sampleWindows, "node_abc") } returns sampleTree.children[0]
                 coEvery { mockActionExecutor.scroll(ScrollDirection.DOWN, ScrollAmount.MEDIUM) } returns
                     Result.success(Unit)
@@ -828,6 +1024,9 @@ class NodeActionToolsTest {
             runTest {
                 every {
                     mockElementFinder.findElements(sampleWindows, FindBy.TEXT, "Never", false)
+                } returns emptyList()
+                every {
+                    mockElementFinder.findElements(sampleWindows, FindBy.CONTENT_DESC, "Never", false)
                 } returns emptyList()
                 coEvery { mockActionExecutor.scroll(ScrollDirection.DOWN, ScrollAmount.MEDIUM) } returns
                     Result.success(Unit)

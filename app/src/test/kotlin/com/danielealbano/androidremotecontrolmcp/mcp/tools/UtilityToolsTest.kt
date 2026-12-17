@@ -234,6 +234,64 @@ class UtilityToolsTest {
             }
 
         @Test
+        fun `also_other_label finds a node whose contentDescription matches a text search`() =
+            runTest {
+                // The raw node has no text, only a contentDescription — read_screen shows web
+                // content descriptions in the text column, so the AI searches by text (A9).
+                every { mockRootNode.text } returns null
+                every { mockRootNode.contentDescription } returns "Web label"
+                every {
+                    mockElementFinder.findElements(sampleWindows, FindBy.TEXT, "Web label", false)
+                } returns emptyList()
+                every {
+                    mockElementFinder.findElements(sampleWindows, FindBy.CONTENT_DESC, "Web label", false)
+                } returns listOf(sampleElementInfo)
+                val params =
+                    buildJsonObject {
+                        put("by", "text")
+                        put("value", "Web label")
+                        put("timeout", 5000)
+                        put("also_other_label", true)
+                    }
+
+                val result = tool.execute(params)
+                val text = extractTextContent(result)
+                val parsed = Json.parseToJsonElement(stripUntrustedWarning(text)).jsonObject
+                assertEquals(true, parsed["found"]?.jsonPrimitive?.content?.toBoolean())
+            }
+
+        @Test
+        fun `without also_other_label a contentDescription-only node is not found by text`() =
+            runTest {
+                every { mockRootNode.text } returns null
+                every { mockRootNode.contentDescription } returns "Web label"
+                every {
+                    mockElementFinder.findElements(sampleWindows, FindBy.TEXT, "Web label", false)
+                } returns emptyList()
+                mockkStatic(SystemClock::class)
+                try {
+                    var clockMs = 0L
+                    every { SystemClock.elapsedRealtime() } answers {
+                        val current = clockMs
+                        clockMs += 200L
+                        current
+                    }
+                    val params =
+                        buildJsonObject {
+                            put("by", "text")
+                            put("value", "Web label")
+                            put("timeout", 2000)
+                        }
+
+                    val result = tool.execute(params)
+                    val text = extractTextContent(result)
+                    assertTrue(text.contains("timed out"))
+                } finally {
+                    unmockkStatic(SystemClock::class)
+                }
+            }
+
+        @Test
         fun `clears the framework node cache before the raw poll read`() =
             runTest {
                 // wait_for_node's Phase-1 raw check (rawNodeExists) reads the tree directly (not via

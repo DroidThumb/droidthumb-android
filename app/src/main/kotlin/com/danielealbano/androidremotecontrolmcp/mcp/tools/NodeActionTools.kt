@@ -13,6 +13,7 @@ import com.danielealbano.androidremotecontrolmcp.services.accessibility.Accessib
 import com.danielealbano.androidremotecontrolmcp.services.accessibility.AccessibilityTreeParser
 import com.danielealbano.androidremotecontrolmcp.services.accessibility.ActionExecutor
 import com.danielealbano.androidremotecontrolmcp.services.accessibility.CachedNode
+import com.danielealbano.androidremotecontrolmcp.services.accessibility.ClickTarget
 import com.danielealbano.androidremotecontrolmcp.services.accessibility.ElementFinder
 import com.danielealbano.androidremotecontrolmcp.services.accessibility.FindBy
 import com.danielealbano.androidremotecontrolmcp.services.accessibility.MultiWindowResult
@@ -20,6 +21,7 @@ import com.danielealbano.androidremotecontrolmcp.services.accessibility.ScreenIn
 import com.danielealbano.androidremotecontrolmcp.services.accessibility.ScrollAmount
 import com.danielealbano.androidremotecontrolmcp.services.accessibility.ScrollDirection
 import com.danielealbano.androidremotecontrolmcp.services.accessibility.WindowData
+import com.danielealbano.androidremotecontrolmcp.services.accessibility.findClickTarget
 import com.danielealbano.androidremotecontrolmcp.services.accessibility.resolveSelectorNodeId
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -119,6 +121,7 @@ class ClickNodeTool
          * immediately before acting, see [resolveSelectorNodeId]) or a caller-supplied `node_id`
          * for backward compatibility. `StepDispatcher`'s `tap` op always sends `selector`.
          */
+        @Suppress("ThrowsCount")
         suspend fun execute(arguments: JsonObject?): ToolResult {
             val selector = arguments?.get("selector")?.jsonObject
             val explicitNodeId = arguments?.get("node_id")?.jsonPrimitive?.contentOrNull
@@ -136,11 +139,31 @@ class ClickNodeTool
                 selector?.let { resolveSelectorNodeId(multiWindowResult.windows, elementFinder, it) }
                     ?: explicitNodeId as String
 
-            val result = actionExecutor.clickNode(nodeId, multiWindowResult.windows)
-            result.onFailure { e -> mapNodeActionException(e, nodeId) }
+            // A9: when the resolved node isn't clickable, click its nearest clickable parent
+            // instead of failing — see findClickTarget.
+            return when (val clickTarget = findClickTarget(multiWindowResult.windows, nodeId)) {
+                is ClickTarget.Node -> {
+                    val result = actionExecutor.clickNode(clickTarget.id, multiWindowResult.windows)
+                    result.onFailure { e -> mapNodeActionException(e, clickTarget.id) }
+                    if (clickTarget.id != nodeId) {
+                        Log.d(TAG, "click_node: '$nodeId' not clickable, clicked parent '${clickTarget.id}'")
+                    }
+                    Log.d(TAG, "click_node: nodeId=$nodeId succeeded")
+                    McpToolUtils.textResult("Click performed on node '$nodeId'")
+                }
 
-            Log.d(TAG, "click_node: nodeId=$nodeId succeeded")
-            return McpToolUtils.textResult("Click performed on node '$nodeId'")
+                is ClickTarget.None -> {
+                    throw McpToolException.ActionFailed(
+                        if (clickTarget.emptyBounds) {
+                            "Node '$nodeId' is not clickable and has no clickable parent; " +
+                                "it may be off screen: scroll_find it first"
+                        } else {
+                            "Node '$nodeId' is not clickable and has no clickable parent; " +
+                                "tap its centre instead: at {x: ${clickTarget.centreX}, y: ${clickTarget.centreY}}"
+                        },
+                    )
+                }
+            }
         }
 
         companion object {
