@@ -7,6 +7,7 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -179,6 +180,16 @@ class StepDispatcherBarTapAndKeepAwakeTest {
             val result = dispatcher.dispatch(step("read_screen"))
             assertTrue(result is StepResult)
             coVerify { keepAwakeController.onLockedStep() }
+        }
+
+    @Test
+    fun `a locked read_screen does not touchSession and still reports locked true`() =
+        runTest {
+            every { lockStateProvider.isLocked() } returns true
+            coEvery { getScreenState.execute(any()) } returns ToolResult(content = listOf(ToolContent.Text("tree")))
+            val result = dispatcher.dispatch(step("read_screen")) as StepResult
+            coVerify(exactly = 0) { controlBarCoordinator.touchSession(any()) }
+            assertEquals(true, (result.output as? JsonObject)?.get("locked")?.jsonPrimitive?.booleanOrNull)
         }
 
     // ── taps under the control bar (A11) ────────────────────────────────────

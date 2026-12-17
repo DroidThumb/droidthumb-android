@@ -604,6 +604,7 @@ class McpAccessibilityService : AccessibilityService() {
 
         screenOffReceiver?.let { runCatching { unregisterReceiver(it) } }
         screenOffReceiver = null
+        resolveKeepAwakeController()?.unregisterToggle()
         setKeepAwakeWindow(false)
 
         teardownControlBarOverlay()

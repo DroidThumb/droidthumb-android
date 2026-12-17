@@ -31,7 +31,7 @@ interface CurrentForegroundAppProvider {
  * session when idle for >= [SESSION_IDLE_TIMEOUT_MS] or no session is currently shown. A
  * [SESSION_IDLE_TIMEOUT_MS] timer, reset on every step (including `read_screen` via
  * [touchSession]), auto-ends the session with no summary if neither `task_done` nor a new step
- * arrives in time (plan 71 US1; A10 raised both to the same 3-minute session length).
+ * arrives in time (plan 71 US1).
  */
 @Singleton
 @Suppress("TooManyFunctions") // one cohesive state machine; each method is a single, small, named transition

@@ -113,7 +113,7 @@ class StepDispatcher
                 if (locked && step.op != "read_screen") {
                     StepError(step.stepId, code = "device_locked", message = DEVICE_LOCKED_MESSAGE)
                 } else {
-                    StepResult(stepId = step.stepId, output = dispatchOp(step.op, params))
+                    StepResult(stepId = step.stepId, output = dispatchOp(step.op, params, locked))
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -133,11 +133,13 @@ class StepDispatcher
         private suspend fun dispatchOp(
             op: String,
             params: JsonObject,
+            locked: Boolean,
         ): JsonElement {
             if (op == "read_screen") {
                 // Reading the screen is session activity too (A10): it keeps an open session
-                // alive (or opens one) without changing the bar's caption.
-                controlBarCoordinator.touchSession()
+                // alive (or opens one) without changing the bar's caption — but never over the
+                // lock screen, where the bar must not open a session.
+                if (!locked) controlBarCoordinator.touchSession()
                 return readScreen(params)
             }
             // task_done is the session-END signal, not a device action — starting a new "session"

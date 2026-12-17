@@ -114,4 +114,30 @@ class KeepAwakeControllerTest {
             runCurrent()
             assertEquals(listOf(true), toggles)
         }
+
+    @Test
+    fun `registerToggle while Running re-applies the hold on the new toggle`() =
+        runTest {
+            stateFlow.value = ControlBarState.Running("Working…", target)
+            runCurrent()
+            // Simulate a service restart: a fresh toggle registers mid-session and must be
+            // called immediately even though the wanted value never changed.
+            val reconnectedToggles = mutableListOf<Boolean>()
+            controller.registerToggle { reconnectedToggles.add(it) }
+            runCurrent()
+            assertEquals(listOf(true), reconnectedToggles)
+        }
+
+    @Test
+    fun `after unregisterToggle a new registerToggle while Running re-applies the hold`() =
+        runTest {
+            stateFlow.value = ControlBarState.Running("Working…", target)
+            runCurrent()
+            controller.unregisterToggle()
+            toggles.clear()
+            val newToggles = mutableListOf<Boolean>()
+            controller.registerToggle { newToggles.add(it) }
+            runCurrent()
+            assertEquals(listOf(true), newToggles)
+        }
 }

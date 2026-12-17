@@ -58,7 +58,18 @@ class KeepAwakeController
          *  takes effect without waiting for the next event. */
         fun registerToggle(toggle: (Boolean) -> Unit) {
             this.toggle = toggle
+            // Clear the remembered value so the recompute below always reaches the toggle: a
+            // service that reconnects mid-session would otherwise see lastWanted already equal
+            // to the wanted value and never re-apply the hold on its new window.
+            lastWanted = null
             recompute()
+        }
+
+        /** Drops the toggle (service disconnecting); the next registration re-applies the hold
+         *  from scratch. */
+        fun unregisterToggle() {
+            toggle = null
+            lastWanted = null
         }
 
         /** The owner pressed power or the screen timed out: never hold the screen on again until
@@ -81,6 +92,7 @@ class KeepAwakeController
             recompute()
         }
 
+        @Synchronized
         private fun recompute() {
             val state = controlBarCoordinator.state.value
             val wanted =
