@@ -219,22 +219,6 @@ android {
         targetSdk = 34
         versionCode = versionCodeProp
         versionName = versionNameProp
-        // droidthumb-server's own Web OAuth client id (GOOGLE_CLIENT_ID there) - Credential
-        // Manager's GetGoogleIdOption needs this as its serverClientId so a minted Google id_token's
-        // `aud` claim matches what the server verifies against (design doc D-33); a different
-        // client here makes every sign-in fail server-side verification. Public, not secret - the
-        // same value every browser-based OAuth flow already sends as its own client_id parameter,
-        // extracted directly from staging's own redirect to Google (curl, not guessed) rather than
-        // asked for. Committed so every build (CI debug and release alike) has it with no manual
-        // step; `-PGOOGLE_SERVER_CLIENT_ID=...` still overrides it if the client ever changes.
-        buildConfigField(
-            "String",
-            "GOOGLE_SERVER_CLIENT_ID",
-            "\"${
-                project.findProperty("GOOGLE_SERVER_CLIENT_ID")
-                    ?: "981523234665-9c90qjbcalops8pvsnmfdl76v8csq4fa.apps.googleusercontent.com"
-            }\"",
-        )
         // The MCP server address the app connects to out of the box (design doc D-33/§8.8) - the
         // user is never asked to type a host/port/TLS anywhere in the app (plan 70 US2); self-
         // hosting is a build-time-only override (`DEFAULT_SERVER_HOST_DEBUG`/`_RELEASE` below), not
@@ -288,13 +272,26 @@ android {
             isMinifyEnabled = false
             // `-PDEFAULT_SERVER_HOST_DEBUG=...` is the self-host escape hatch (plan 70 US2): the
             // field has no in-app UI any more, so a self-host build is a build-time choice, not
-            // something typed into the running app. Same `findProperty` pattern as
-            // GOOGLE_SERVER_CLIENT_ID above; CI wires it to an optional workflow_dispatch input
-            // (`.github/workflows/ci.yml`), so a self-host APK needs no local checkout either.
+            // something typed into the running app. CI wires it to an optional workflow_dispatch
+            // input (`.github/workflows/ci.yml`), so a self-host APK needs no local checkout either.
             buildConfigField(
                 "String",
                 "DEFAULT_SERVER_HOST",
                 "\"${project.findProperty("DEFAULT_SERVER_HOST_DEBUG") ?: "staging.droidthumb.com"}\"",
+            )
+            // droidthumb-server's own Web OAuth client id (GOOGLE_CLIENT_ID there) - Credential
+            // Manager's GetGoogleIdOption needs this as its serverClientId so a minted Google
+            // id_token's `aud` claim matches what the server verifies against (design doc D-33);
+            // a different client here makes every sign-in fail server-side verification. Public,
+            // not secret - the same value every browser-based OAuth flow already sends as its own
+            // client_id parameter. Staging's Web client (staging.droidthumb.com).
+            buildConfigField(
+                "String",
+                "GOOGLE_SERVER_CLIENT_ID",
+                "\"${
+                    project.findProperty("GOOGLE_SERVER_CLIENT_ID_DEBUG")
+                        ?: "981523234665-9c90qjbcalops8pvsnmfdl76v8csq4fa.apps.googleusercontent.com"
+                }\"",
             )
         }
         release {
@@ -304,6 +301,15 @@ android {
                 "String",
                 "DEFAULT_SERVER_HOST",
                 "\"${project.findProperty("DEFAULT_SERVER_HOST_RELEASE") ?: "mcp.droidthumb.com"}\"",
+            )
+            // Production's Web client (mcp.droidthumb.com).
+            buildConfigField(
+                "String",
+                "GOOGLE_SERVER_CLIENT_ID",
+                "\"${
+                    project.findProperty("GOOGLE_SERVER_CLIENT_ID_RELEASE")
+                        ?: "981523234665-9o7dc8v3hp50tnaa9kmumj0bk00ocmt6.apps.googleusercontent.com"
+                }\"",
             )
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
