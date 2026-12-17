@@ -3,6 +3,7 @@
 package uk.co.drhconsulting.droidthumb.mcp.tools
 
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.util.Log
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -25,6 +26,7 @@ import uk.co.drhconsulting.droidthumb.services.accessibility.WebViewNodeMerger
 import uk.co.drhconsulting.droidthumb.services.accessibility.WindowData
 import uk.co.drhconsulting.droidthumb.services.accessibility.countKeptNodes
 import uk.co.drhconsulting.droidthumb.services.accessibility.formatMultiWindowPage
+import uk.co.drhconsulting.droidthumb.services.controlbar.ControlBarGeometry
 import uk.co.drhconsulting.droidthumb.services.screencapture.ScreenCaptureProvider
 import uk.co.drhconsulting.droidthumb.services.screencapture.ScreenshotAnnotator
 import uk.co.drhconsulting.droidthumb.services.screencapture.ScreenshotEncoder
@@ -55,6 +57,7 @@ class GetScreenStateHandler
         private val nodeCache: AccessibilityNodeCache,
         private val screenStateSnapshotCache: ScreenStateSnapshotCache,
         private val webViewNodeMerger: WebViewNodeMerger,
+        private val controlBarGeometry: ControlBarGeometry,
     ) {
         suspend fun execute(arguments: JsonObject?): ToolResult {
             val includeScreenshot = parseIncludeScreenshot(arguments)
@@ -77,6 +80,9 @@ class GetScreenStateHandler
             arguments?.get("include_screenshot")?.jsonPrimitive?.booleanOrNull ?: false
 
         private suspend fun handleFreshRequest(includeScreenshot: Boolean): ToolResult {
+            // Read the bar's on-screen bounds BEFORE any screenshot capture - the capture may
+            // hide the overlay, which would leave nothing to report (A11/A10).
+            val barBounds = controlBarGeometry.barBounds()
             // getFreshWindows clears the framework accessibility cache before reading (see there),
             // so this fresh capture — and the node cache it populates for element/action tools —
             // round-trips live even for stale-prone WebView content.
@@ -88,7 +94,7 @@ class GetScreenStateHandler
             val screenInfo = accessibilityServiceProvider.getScreenInfo()
             val totalKept = compactTreeFormatter.countKeptNodes(result)
             val totalPages = ceilDiv(totalKept, CompactTreeFormatter.PAGE_SIZE)
-            val compactOutput = buildFreshPageText(result, screenInfo, totalKept, totalPages)
+            val compactOutput = buildFreshPageText(result, screenInfo, totalKept, totalPages, barBounds)
             Log.d(TAG, "get_screen_state: includeScreenshot=$includeScreenshot pages=$totalPages")
             return if (includeScreenshot) {
                 buildScreenshotResult(result, screenInfo, compactOutput)
@@ -102,10 +108,11 @@ class GetScreenStateHandler
             screenInfo: ScreenInfo,
             totalKept: Int,
             totalPages: Int,
+            barBounds: Rect?,
         ): String =
             if (totalPages <= 1) {
                 screenStateSnapshotCache.clear()
-                compactTreeFormatter.formatMultiWindow(result, screenInfo)
+                compactTreeFormatter.formatMultiWindow(result, screenInfo, barBounds)
             } else {
                 val snapshot =
                     ScreenStateSnapshot(
@@ -116,7 +123,7 @@ class GetScreenStateHandler
                         totalPages,
                     )
                 screenStateSnapshotCache.store(snapshot)
-                compactTreeFormatter.formatMultiWindowPage(snapshot, 1)
+                compactTreeFormatter.formatMultiWindowPage(snapshot, 1, barBounds)
             }
 
         private fun buildPagedText(

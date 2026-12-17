@@ -1,5 +1,6 @@
 package uk.co.drhconsulting.droidthumb.wireprotocol
 
+import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import io.mockk.coEvery
@@ -45,8 +46,11 @@ import uk.co.drhconsulting.droidthumb.services.accessibility.AccessibilityServic
 import uk.co.drhconsulting.droidthumb.services.accessibility.AccessibilityTreeParser
 import uk.co.drhconsulting.droidthumb.services.accessibility.BoundsData
 import uk.co.drhconsulting.droidthumb.services.accessibility.ImeSubmitController
+import uk.co.drhconsulting.droidthumb.services.accessibility.ScreenInfo
 import uk.co.drhconsulting.droidthumb.services.controlbar.ControlBarCoordinator
+import uk.co.drhconsulting.droidthumb.services.controlbar.ControlBarGeometry
 import uk.co.drhconsulting.droidthumb.services.lockscreen.LockStateProvider
+import uk.co.drhconsulting.droidthumb.services.power.KeepAwakeController
 
 class StepDispatcherTest {
     private lateinit var getScreenState: GetScreenStateHandler
@@ -68,6 +72,8 @@ class StepDispatcherTest {
     private lateinit var imeSubmitController: ImeSubmitController
     private lateinit var lockStateProvider: LockStateProvider
     private lateinit var controlBarCoordinator: ControlBarCoordinator
+    private lateinit var keepAwakeController: KeepAwakeController
+    private lateinit var controlBarGeometry: ControlBarGeometry
     private lateinit var dispatcher: StepDispatcher
 
     private val mockRootNode = mockk<AccessibilityNodeInfo>()
@@ -100,6 +106,9 @@ class StepDispatcherTest {
         imeSubmitController = mockk()
         lockStateProvider = mockk()
         controlBarCoordinator = mockk(relaxed = true)
+        keepAwakeController = mockk(relaxed = true)
+        controlBarGeometry = mockk()
+        coEvery { controlBarGeometry.barBounds() } returns null
         dispatcher =
             StepDispatcher(
                 getScreenState,
@@ -121,6 +130,8 @@ class StepDispatcherTest {
                 imeSubmitController,
                 lockStateProvider,
                 controlBarCoordinator,
+                keepAwakeController,
+                controlBarGeometry,
             )
 
         // Auto-wait (before every selector-targeted action) and post-action idle-wait default to
@@ -271,31 +282,6 @@ class StepDispatcherTest {
             coVerify(exactly = 0) { waitForNodeTool.execute(any()) }
             coVerify(exactly = 0) { clickNodeTool.execute(any()) }
             coVerify { tapTool.execute(any()) }
-        }
-
-    @Test
-    fun `tap with at makes the bar pass-through around the raw gesture, then restores it`() =
-        runTest {
-            coEvery { accessibilityServiceProvider.isReady() } returns true
-            coEvery { accessibilityServiceProvider.getAccessibilityWindows() } returns emptyList()
-            coEvery { accessibilityServiceProvider.getRootNode() } returns null
-            coEvery { tapTool.execute(any()) } returns ok
-            val params =
-                buildJsonObject {
-                    put(
-                        "at",
-                        buildJsonObject {
-                            put("x", 10)
-                            put("y", 20)
-                        },
-                    )
-                }
-            dispatcher.dispatch(step("tap", params))
-            coVerifyOrder {
-                controlBarCoordinator.setBarTouchable(false)
-                tapTool.execute(any())
-                controlBarCoordinator.setBarTouchable(true)
-            }
         }
 
     @Test
@@ -596,14 +582,6 @@ class StepDispatcherTest {
         runTest {
             dispatcher.dispatch(step("task_done"))
             coVerify { controlBarCoordinator.taskDone(null) }
-        }
-
-    @Test
-    fun `read_screen never calls controlBarCoordinator beginStep`() =
-        runTest {
-            coEvery { getScreenState.execute(any()) } returns ToolResult(content = listOf(ToolContent.Text("tree")))
-            dispatcher.dispatch(step("read_screen"))
-            coVerify(exactly = 0) { controlBarCoordinator.beginStep(any(), any()) }
         }
 
     @Test

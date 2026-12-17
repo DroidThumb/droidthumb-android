@@ -4,12 +4,20 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.InputMethod
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.ComponentCallbacks2
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Rect
 import android.util.Log
+import android.view.Choreographer
 import android.view.Display
+import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -31,6 +39,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -40,6 +49,7 @@ import uk.co.drhconsulting.droidthumb.data.repository.SettingsRepository
 import uk.co.drhconsulting.droidthumb.services.controlbar.ControlBarCoordinator
 import uk.co.drhconsulting.droidthumb.services.controlbar.ControlBarState
 import uk.co.drhconsulting.droidthumb.services.controlbar.OverlayLifecycleOwner
+import uk.co.drhconsulting.droidthumb.services.power.KeepAwakeController
 import uk.co.drhconsulting.droidthumb.ui.components.controlbar.ControlBarCallbacks
 import uk.co.drhconsulting.droidthumb.ui.components.controlbar.ControlBarOverlay
 import uk.co.drhconsulting.droidthumb.ui.components.controlbar.EdgeGlow
@@ -57,6 +67,8 @@ class McpAccessibilityService : AccessibilityService() {
         fun controlBarCoordinator(): ControlBarCoordinator
 
         fun settingsRepository(): SettingsRepository
+
+        fun keepAwakeController(): KeepAwakeController
     }
 
     private var serviceScope: CoroutineScope? = null
@@ -79,8 +91,8 @@ class McpAccessibilityService : AccessibilityService() {
     // All five @Volatile for the same reason as overlayViews above: written from the Main-
     // dispatched serviceScope collector (ensureOverlayWindows/removeOverlayWindows), which now
     // cycles these null<->non-null on every Hidden<->non-Hidden transition (round 2) instead of
-    // writing them once at service-connect - and read from setBarTouchable, which StepDispatcher
-    // invokes from an IO-dispatched coroutine (found in code review, round 2).
+    // writing them once at service-connect - and read from controlBarBoundsOnScreen/hideBarFor,
+    // which StepDispatcher invokes from an IO-dispatched coroutine.
     @Volatile
     private var barView: ComposeView? = null
 
@@ -96,15 +108,23 @@ class McpAccessibilityService : AccessibilityService() {
     @Volatile
     private var barLayoutParams: WindowManager.LayoutParams? = null
 
+    /** The 1x1 keep-screen-on window (A10), present only while [KeepAwakeController] wants the
+     *  screen held on; see [setKeepAwakeWindow]. */
+    @Volatile
+    private var keepAwakeView: View? = null
+
+    /** The dynamic `ACTION_SCREEN_OFF` receiver (A10); registered in [setupKeepAwake], torn down
+     *  in [onDestroy]. */
+    private var screenOffReceiver: BroadcastReceiver? = null
+
     /** Hides (or restores) DroidThumb's own floating control bar/glow overlay around a
      *  whole-display screenshot capture on API levels below the per-window capture API (plan 71,
      *  D-39) — a whole-display capture would otherwise include them. A no-op when no overlay views
      *  exist yet (nothing to hide).
      *
-     *  `suspend` + `withContext(Dispatchers.Main)` (round 3 phone-feedback regression, found via
-     *  code audit): `View.visibility`'s setter is a real Android View operation that requires the
-     *  thread that created the view hierarchy, same as [setBarTouchable]'s own
-     *  `WindowManager.updateViewLayout` call - and this one's caller,
+     *  `suspend` + `withContext(Dispatchers.Main)`: `View.visibility`'s setter is a real Android
+     *  View operation that requires the thread that created the view hierarchy, same as
+     *  [hideBarFor]'s own `WindowManager.updateViewLayout` call - and this one's caller,
      *  `ScreenCaptureProviderImpl.captureExcludingOverlay`, runs on the step-dispatch path's own
      *  background dispatcher too. Returning only once the change has actually applied (not
      *  fire-and-forget) matters here too: the caller takes the screenshot immediately after,
@@ -115,22 +135,137 @@ class McpAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** Toggles the bar window's `FLAG_NOT_TOUCHABLE` bit - registered with
-     *  [ControlBarCoordinator.registerBarTouchToggle] in [setupControlBarOverlay], called by
-     *  [uk.co.drhconsulting.droidthumb.wireprotocol.StepDispatcher] around a
-     *  raw-coordinate gesture dispatch (plan 71's touch-passthrough decision). */
+    /** The bar view's on-screen rectangle (A11) - what
+     *  [uk.co.drhconsulting.droidthumb.services.controlbar.ControlBarGeometry] exposes to the
+     *  step dispatcher and the screen-state handler. `null` when there is no bar view, it isn't
+     *  attached to a window, it isn't [View.VISIBLE], or its width or height is 0.
+     *
+     *  Runs on [Dispatchers.Main]: the view's position/size are only meaningful on the thread
+     *  that owns the view hierarchy, same as every other overlay view operation here. */
     @Suppress("ReturnCount")
-    private fun setBarTouchable(touchable: Boolean) {
-        val windowManager = getSystemService(WindowManager::class.java) ?: return
-        val view = barView ?: return
-        val params = barLayoutParams ?: return
-        params.flags =
-            if (touchable) {
-                params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-            } else {
-                params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+    suspend fun controlBarBoundsOnScreen(): Rect? =
+        withContext(Dispatchers.Main) {
+            val view = barView ?: return@withContext null
+            if (view.windowToken == null || view.visibility != View.VISIBLE) return@withContext null
+            if (view.width == 0 || view.height == 0) return@withContext null
+            val location = IntArray(2)
+            view.getLocationOnScreen(location)
+            Rect(location[0], location[1], location[0] + view.width, location[1] + view.height)
+        }
+
+    /** Hides the bar view around [block] (A11) and restores it afterwards - instead of toggling
+     *  the window's touchable flag, whose change was not applied before the gesture landed. On
+     *  Main the bar view is set [View.GONE] and its window is made `FLAG_NOT_TOUCHABLE`; then two
+     *  Choreographer frames are awaited and at least [BAR_HIDE_SETTLE_MS] must have passed since
+     *  the hide before [block] runs off Main; in `finally`, on Main, the bar is restored to
+     *  [View.VISIBLE] and the flag cleared - unless the bar view no longer exists (the session
+     *  may have ended during the tap: then there is nothing to restore).
+     *
+     *  With no bar view at all there is nothing to hide and [block] simply runs. */
+    @Suppress("TooGenericExceptionCaught")
+    suspend fun <T> hideBarFor(block: suspend () -> T): T {
+        if (barView == null) return block()
+        try {
+            withContext(Dispatchers.Main) {
+                val view = barView ?: return@withContext
+                val windowManager = getSystemService(WindowManager::class.java)
+                view.visibility = View.GONE
+                barLayoutParams?.let { params ->
+                    params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                    windowManager?.let { runCatching { it.updateViewLayout(view, params) } }
+                }
             }
-        windowManager.updateViewLayout(view, params)
+            val hideStartedAtMs = System.currentTimeMillis()
+            withContext(Dispatchers.Main) {
+                awaitChoreographerFrame()
+                awaitChoreographerFrame()
+                val elapsedMs = System.currentTimeMillis() - hideStartedAtMs
+                if (elapsedMs < BAR_HIDE_SETTLE_MS) delay(BAR_HIDE_SETTLE_MS - elapsedMs)
+            }
+            return withContext(Dispatchers.Default) { block() }
+        } finally {
+            withContext(Dispatchers.Main) {
+                val view = barView ?: return@withContext
+                val windowManager = getSystemService(WindowManager::class.java)
+                view.visibility = View.VISIBLE
+                barLayoutParams?.let { params ->
+                    params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                    windowManager?.let { runCatching { it.updateViewLayout(view, params) } }
+                }
+            }
+        }
+    }
+
+    /** Waits for the next [Choreographer] frame on the main thread - used by [hideBarFor] so the
+     *  hidden bar's frame is actually presented before the gesture dispatch runs. */
+    private suspend fun awaitChoreographerFrame() =
+        suspendCancellableCoroutine { continuation ->
+            Choreographer.getInstance().postFrameCallback {
+                if (continuation.isActive) continuation.resume(Unit)
+            }
+        }
+
+    /** The dedicated 1x1 `TYPE_ACCESSIBILITY_OVERLAY` window that carries
+     *  `FLAG_KEEP_SCREEN_ON` while [KeepAwakeController] wants the screen held on (A10). A plain,
+     *  transparent, non-touchable, non-focusable [View] - it draws nothing and never receives
+     *  input; its only effect is the keep-screen-on flag. `true` adds the window if not present;
+     *  `false` removes it if present. Never wakes the screen: there are no wake locks and no
+     *  wake-up flags anywhere in this path. */
+    @Suppress("ReturnCount", "TooGenericExceptionCaught")
+    private fun setKeepAwakeWindow(hold: Boolean) {
+        val windowManager = getSystemService(WindowManager::class.java) ?: return
+        if (hold) {
+            if (keepAwakeView != null) return
+            val view =
+                View(this).apply {
+                    setBackgroundColor(Color.TRANSPARENT)
+                }
+            val params =
+                WindowManager
+                    .LayoutParams(
+                        1,
+                        1,
+                        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                            WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+                        android.graphics.PixelFormat.TRANSLUCENT,
+                    ).apply {
+                        gravity = Gravity.TOP or Gravity.START
+                    }
+            try {
+                windowManager.addView(view, params)
+                keepAwakeView = view
+            } catch (e: WindowManager.BadTokenException) {
+                Log.w(TAG, "Failed to add keep-awake window: ${e.message}")
+            }
+        } else {
+            val view = keepAwakeView ?: return
+            try {
+                windowManager.removeView(view)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to remove keep-awake window: ${e.message}")
+            } finally {
+                keepAwakeView = null
+            }
+        }
+    }
+
+    /** Registers the [KeepAwakeController] toggle and the `ACTION_SCREEN_OFF` receiver (A10) -
+     *  always, independently of whether the bar's overlay is enabled in settings. */
+    private fun setupKeepAwake(keepAwakeController: KeepAwakeController) {
+        keepAwakeController.registerToggle(::setKeepAwakeWindow)
+        val receiver =
+            object : BroadcastReceiver() {
+                override fun onReceive(
+                    context: Context,
+                    intent: Intent,
+                ) {
+                    keepAwakeController.onScreenOff()
+                }
+            }
+        screenOffReceiver = receiver
+        registerReceiver(receiver, IntentFilter(Intent.ACTION_SCREEN_OFF), RECEIVER_NOT_EXPORTED)
     }
 
     /** Adds/removes the glow (behind, full-screen, always pass-through) and bar (in front) overlay
@@ -140,8 +275,8 @@ class McpAccessibilityService : AccessibilityService() {
      *  - torn down and recreated fresh on every Hidden<->non-Hidden transition, driven by a plain
      *  coroutine collecting [ControlBarCoordinator.state] in this service's own [serviceScope].
      *
-     *  Thread-safety audit (round 3 phone-feedback regression - [setBarTouchable]/
-     *  [setOverlayHidden] needed an explicit `withContext(Dispatchers.Main)` fix because their
+     *  Thread-safety audit ([hideBarFor]/[controlBarBoundsOnScreen]/[setOverlayHidden] run their
+     *  view operations on Main with an explicit `withContext(Dispatchers.Main)` because their
      *  callers run on a background dispatcher; this collector does NOT, and deliberately has no
      *  such wrapping): [serviceScope] is created with `Dispatchers.Main`, so every emission this
      *  `collect` block processes - and therefore every [ensureOverlayWindows]/[removeOverlayWindows]
@@ -167,7 +302,6 @@ class McpAccessibilityService : AccessibilityService() {
      */
     private fun setupControlBarOverlay(controlBarCoordinator: ControlBarCoordinator) {
         val windowManager = getSystemService(WindowManager::class.java) ?: return
-        controlBarCoordinator.registerBarTouchToggle(::setBarTouchable)
 
         serviceScope?.launch {
             controlBarCoordinator.state.collect { newState ->
@@ -380,14 +514,11 @@ class McpAccessibilityService : AccessibilityService() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         serviceScope = scope
         nodeCache = resolveNodeCache()
-        // Kill-switch (plan 71 round 3): found live on a real OnePlus that every tap/type_text
-        // step failed with "Only the original thread that created a view hierarchy can touch its
-        // views" - the bar's touch-passthrough toggle ran off the main thread. That root cause is
-        // now fixed (ControlBarCoordinator.setBarTouchable/McpAccessibilityService.setOverlayHidden
-        // both dispatch onto Main), verified live on redroid, and the setting defaults back to
-        // enabled (ControlBarSettingsImpl) - this check, and the setting itself, stay as the
-        // escape hatch for the same class of regression in the future. With it off, the overlay is
-        // never set up at all - zero behavior difference from a build that never had the bar.
+        resolveKeepAwakeController()?.let { setupKeepAwake(it) }
+        // Kill-switch: the control-bar overlay can be disabled entirely via
+        // ControlBarSettingsImpl (defaults to enabled) - all overlay view operations dispatch onto
+        // Main. With it off, the overlay is never set up at all - zero behavior difference from a
+        // build that never had the bar.
         scope.launch {
             if (resolveSettingsRepository()?.getControlBarEnabled() == true) {
                 resolveControlBarCoordinator()?.let { setupControlBarOverlay(it) }
@@ -470,6 +601,11 @@ class McpAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         Log.i(TAG, "Accessibility service destroying")
+
+        screenOffReceiver?.let { runCatching { unregisterReceiver(it) } }
+        screenOffReceiver = null
+        resolveKeepAwakeController()?.unregisterToggle()
+        setKeepAwakeWindow(false)
 
         teardownControlBarOverlay()
 
@@ -655,6 +791,16 @@ class McpAccessibilityService : AccessibilityService() {
             null
         }
 
+    private fun resolveKeepAwakeController(): KeepAwakeController? =
+        try {
+            EntryPointAccessors
+                .fromApplication(applicationContext, NodeCacheEntryPoint::class.java)
+                .keepAwakeController()
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "Could not resolve keep-awake controller", e)
+            null
+        }
+
     /**
      * Takes a screenshot using AccessibilityService.takeScreenshot() API.
      * Does NOT require user consent.
@@ -748,6 +894,10 @@ class McpAccessibilityService : AccessibilityService() {
          *  much clearance below the status bar. Density-aware (dp, converted via [dpToPx]) -
          *  found in code review, round 2, that the round-2 original (`24` raw pixels) wasn't. */
         private const val TOP_BAR_CLEARANCE_DP = 8
+
+        /** Minimum time [hideBarFor] waits after hiding the bar before running the tap, so the
+         *  hidden frame is actually presented before the gesture dispatch (A11). */
+        private const val BAR_HIDE_SETTLE_MS = 50L
 
         /** Used only if a ROM doesn't define the `status_bar_height` resource at all - a
          *  conservative, not device-accurate approximation. Expressed in dp (Android's own status

@@ -38,10 +38,15 @@ import uk.co.drhconsulting.droidthumb.services.accessibility.ImeSubmitController
 import uk.co.drhconsulting.droidthumb.services.accessibility.findNodeAtPoint
 import uk.co.drhconsulting.droidthumb.services.accessibility.pickSelectorCandidate
 import uk.co.drhconsulting.droidthumb.services.accessibility.selectorForNode
+import uk.co.drhconsulting.droidthumb.services.controlbar.BAR_TAP_MARGIN_DP
 import uk.co.drhconsulting.droidthumb.services.controlbar.ControlBarCoordinator
+import uk.co.drhconsulting.droidthumb.services.controlbar.ControlBarGeometry
+import uk.co.drhconsulting.droidthumb.services.controlbar.isNearBar
 import uk.co.drhconsulting.droidthumb.services.lockscreen.LockStateProvider
+import uk.co.drhconsulting.droidthumb.services.power.KeepAwakeController
 import uk.co.drhconsulting.droidthumb.utils.Logger
 import javax.inject.Inject
+import kotlin.math.roundToInt
 
 /**
  * Translates a wire [Step] (`op` + `params`, plan 01 §5.1) into a call against the already-kept,
@@ -85,6 +90,8 @@ class StepDispatcher
         private val imeSubmitController: ImeSubmitController,
         private val lockStateProvider: LockStateProvider,
         private val controlBarCoordinator: ControlBarCoordinator,
+        private val keepAwakeController: KeepAwakeController,
+        private val controlBarGeometry: ControlBarGeometry,
     ) {
         /** Never throws — every failure becomes a [StepError], never an unhandled exception out of
          *  the transport client's per-step dispatch loop. The final catch-all is deliberate: any
@@ -97,10 +104,16 @@ class StepDispatcher
         suspend fun dispatch(step: Step): WireMessage =
             try {
                 val params = step.params as? JsonObject ?: JsonObject(emptyMap())
-                if (step.op != "read_screen" && lockStateProvider.isLocked()) {
+                val locked = lockStateProvider.isLocked()
+                if (locked) {
+                    keepAwakeController.onLockedStep()
+                } else {
+                    keepAwakeController.onUnlockedStep()
+                }
+                if (locked && step.op != "read_screen") {
                     StepError(step.stepId, code = "device_locked", message = DEVICE_LOCKED_MESSAGE)
                 } else {
-                    StepResult(stepId = step.stepId, output = dispatchOp(step.op, params))
+                    StepResult(stepId = step.stepId, output = dispatchOp(step.op, params, locked))
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -120,8 +133,15 @@ class StepDispatcher
         private suspend fun dispatchOp(
             op: String,
             params: JsonObject,
+            locked: Boolean,
         ): JsonElement {
-            if (op == "read_screen") return readScreen(params)
+            if (op == "read_screen") {
+                // Reading the screen is session activity too (A10): it keeps an open session
+                // alive (or opens one) without changing the bar's caption — but never over the
+                // lock screen, where the bar must not open a session.
+                if (!locked) controlBarCoordinator.touchSession()
+                return readScreen(params)
+            }
             // task_done is the session-END signal, not a device action — starting a new "session"
             // (beginStep) for the very op that ends one would flash the bar to Running for an
             // instant before immediately flipping to Ended (plan 71).
@@ -241,17 +261,37 @@ class StepDispatcher
 
         /** Raw-coordinate gesture dispatch — unlike a selector-resolved tap (which calls
          *  `performAction`, never touching screen pixels), this physically touches a point the
-         *  floating control bar could be sitting on. Briefly makes the bar pass-through around the
-         *  dispatch (plan 71's touch-passthrough decision) so the gesture reaches the app
-         *  underneath, not the bar's own view. */
+         *  floating control bar could be sitting on. When the point is on or near the bar (A11),
+         *  the bar is hidden for the duration of the gesture via
+         *  [ControlBarGeometry.hideBarFor] so the touch reaches the app underneath, not the bar's
+         *  own view; away from the bar, the tap is dispatched directly. */
         private suspend fun tapAtCoordinate(at: JsonObject) {
-            controlBarCoordinator.setBarTouchable(false)
-            try {
+            val bounds = controlBarGeometry.barBounds()
+            val point = tapPoint(at)
+            if (bounds != null &&
+                point != null &&
+                isNearBar(point.first, point.second, bounds, barTapMarginPx())
+            ) {
+                controlBarGeometry.hideBarFor { tapTool.execute(at) }
+            } else {
                 tapTool.execute(at)
-            } finally {
-                controlBarCoordinator.setBarTouchable(true)
             }
         }
+
+        /** The tap's parsed coordinates, or null when `at` carries no usable x/y - in which case
+         *  the bar-proximity check cannot decide and the tap is dispatched directly. */
+        private fun tapPoint(at: JsonObject): Pair<Int, Int>? {
+            val x = at["x"]?.jsonPrimitive?.floatOrNull?.toInt()
+            val y = at["y"]?.jsonPrimitive?.floatOrNull?.toInt()
+            return if (x == null || y == null) null else x to y
+        }
+
+        /** [BAR_TAP_MARGIN_DP] converted to pixels with the current display density. */
+        private fun barTapMarginPx(): Int =
+            (
+                BAR_TAP_MARGIN_DP * accessibilityServiceProvider.getScreenInfo().densityDpi /
+                    STANDARD_DENSITY_DPI.toFloat()
+            ).roundToInt()
 
         /** Hit-tests the point *before* tapping (describing what was there when the tap was
          *  decided, not whatever the tap itself may have navigated to) — null if nothing usable
@@ -494,6 +534,9 @@ class StepDispatcher
 
             /** Message on the `submit_unsupported` step error. */
             const val SUBMIT_UNSUPPORTED_MESSAGE = "the keyboard has no send/search action to press"
+
+            /** Android's standard/m baseline density, the reference for dp-to-px conversion. */
+            private const val STANDARD_DENSITY_DPI = 160
         }
     }
 

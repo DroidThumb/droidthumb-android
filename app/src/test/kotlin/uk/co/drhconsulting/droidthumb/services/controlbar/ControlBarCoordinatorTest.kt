@@ -6,16 +6,11 @@ import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
 import io.mockk.verifyOrder
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.test.setMain
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -27,7 +22,6 @@ import org.junit.jupiter.api.Test
 import uk.co.drhconsulting.droidthumb.data.model.PauseState
 import uk.co.drhconsulting.droidthumb.data.repository.SettingsRepository
 import uk.co.drhconsulting.droidthumb.services.apps.AppLabelResolver
-import java.util.concurrent.Executors
 
 /**
  * [ControlBarCoordinator.state] is a `stateIn(scope, SharingStarted.Eagerly, ...)` StateFlow: its
@@ -131,7 +125,7 @@ class ControlBarCoordinatorTest {
 
             coordinator.beginStep("tap", tapParams, nowMs = 0L)
             currentForeground = ReturnTarget("com.other", "Other")
-            coordinator.beginStep("tap", tapParams, nowMs = ControlBarCoordinator.SESSION_IDLE_THRESHOLD_MS + 1)
+            coordinator.beginStep("tap", tapParams, nowMs = ControlBarCoordinator.SESSION_IDLE_TIMEOUT_MS + 1)
             runCurrent()
 
             val state = coordinator.state.value as ControlBarState.Running
@@ -195,23 +189,23 @@ class ControlBarCoordinatorTest {
             val coordinator = newCoordinator(scope = backgroundScope)
             coordinator.beginStep("tap", tapParams)
             runCurrent()
-            advanceTimeBy(ControlBarCoordinator.SESSION_FALLBACK_END_MS + 1)
+            advanceTimeBy(ControlBarCoordinator.SESSION_IDLE_TIMEOUT_MS + 1)
             runCurrent()
             val state = coordinator.state.value as ControlBarState.Ended
             assertEquals(null, state.summary)
         }
 
     @Test
-    fun `a new beginStep before 30s cancels the fallback timer - no Ended fires`() =
+    fun `a new beginStep before the fallback end cancels the fallback timer - no Ended fires`() =
         runTest {
             val coordinator = newCoordinator(scope = backgroundScope)
             coordinator.beginStep("tap", tapParams)
             runCurrent()
-            advanceTimeBy(ControlBarCoordinator.SESSION_FALLBACK_END_MS - 1_000)
+            advanceTimeBy(ControlBarCoordinator.SESSION_IDLE_TIMEOUT_MS - 1_000)
             runCurrent()
             coordinator.beginStep("tap", tapParams) // resets the timer
             runCurrent()
-            advanceTimeBy(ControlBarCoordinator.SESSION_FALLBACK_END_MS - 1_000)
+            advanceTimeBy(ControlBarCoordinator.SESSION_IDLE_TIMEOUT_MS - 1_000)
             runCurrent()
             assertTrue(coordinator.state.value is ControlBarState.Running)
         }
@@ -226,7 +220,7 @@ class ControlBarCoordinatorTest {
                 val (coordinator, scheduler) = newCoordinatorWithScheduler(scope = backgroundScope)
                 coordinator.beginStep("tap", tapParams)
                 runCurrent()
-                verify { scheduler.scheduleFallbackEnd(ControlBarCoordinator.SESSION_FALLBACK_END_MS, any()) }
+                verify { scheduler.scheduleFallbackEnd(ControlBarCoordinator.SESSION_IDLE_TIMEOUT_MS, any()) }
             }
 
         @Test
@@ -318,7 +312,7 @@ class ControlBarCoordinatorTest {
                 runCurrent()
                 verify { scheduler.scheduleFallbackEnd(any(), capture(token)) }
 
-                advanceTimeBy(ControlBarCoordinator.SESSION_FALLBACK_END_MS + 1)
+                advanceTimeBy(ControlBarCoordinator.SESSION_IDLE_TIMEOUT_MS + 1)
                 runCurrent() // the coroutine path fires first, taskDone(null) -> Ended
                 coordinator.onFallbackTimerFired(token.captured) // the alarm backstop, arriving late
                 runCurrent()
@@ -340,7 +334,7 @@ class ControlBarCoordinatorTest {
                 verify { scheduler.scheduleFallbackEnd(any(), capture(firstToken)) }
 
                 // A new session starts - beginStep cancels (bumping the token) and re-arms.
-                coordinator.beginStep("tap", tapParams, nowMs = ControlBarCoordinator.SESSION_IDLE_THRESHOLD_MS)
+                coordinator.beginStep("tap", tapParams, nowMs = ControlBarCoordinator.SESSION_IDLE_TIMEOUT_MS)
                 runCurrent()
 
                 // The FIRST alarm, already dispatched by the OS before the cancel above could stop
@@ -487,7 +481,7 @@ class ControlBarCoordinatorTest {
             coordinator.close()
             runCurrent()
             assertEquals(ControlBarState.Hidden, coordinator.state.value)
-            advanceTimeBy(ControlBarCoordinator.SESSION_FALLBACK_END_MS + 1_000)
+            advanceTimeBy(ControlBarCoordinator.SESSION_IDLE_TIMEOUT_MS + 1_000)
             runCurrent()
             assertEquals(ControlBarState.Hidden, coordinator.state.value) // fallback never fired after close()
         }
@@ -535,8 +529,8 @@ class ControlBarCoordinatorTest {
         }
 
     @Test
-    @DisplayName("start -> 30s timeout -> done -> dismissed")
-    fun `full transition matrix - start, 30s timeout, done, dismissed`() =
+    @DisplayName("start -> fallback-end timeout -> done -> dismissed")
+    fun `full transition matrix - start, fallback-end timeout, done, dismissed`() =
         runTest {
             val coordinator = newCoordinator(scope = backgroundScope)
 
@@ -545,8 +539,8 @@ class ControlBarCoordinatorTest {
             runCurrent()
             assertTrue(coordinator.state.value is ControlBarState.Running)
 
-            // running -> (30s, no further step or task_done) -> done, no summary
-            advanceTimeBy(ControlBarCoordinator.SESSION_FALLBACK_END_MS + 1)
+            // running -> (fallback end, no further step or task_done) -> done, no summary
+            advanceTimeBy(ControlBarCoordinator.SESSION_IDLE_TIMEOUT_MS + 1)
             runCurrent()
             val ended = coordinator.state.value as ControlBarState.Ended
             assertEquals(null, ended.summary)
@@ -557,38 +551,51 @@ class ControlBarCoordinatorTest {
             assertEquals(ControlBarState.Hidden, coordinator.state.value)
         }
 
-    // --- Main-thread dispatch guarantee (round 3 phone-feedback regression) -----------------
+    // --- Session length (A10): one 180s idle timeout; read_screen is session activity --------
 
     @Test
-    @DisplayName(
-        "setBarTouchable always invokes the registered toggle on Dispatchers.Main, " +
-            "regardless of the calling thread",
-    )
-    fun `setBarTouchable dispatches the toggle on Main even when called from a background thread`() =
+    fun `fallback end fires at 180s, not before (179s is still Running)`() =
         runTest {
-            val mainExecutor = Executors.newSingleThreadExecutor { Thread(it, "test-main") }
-            val backgroundExecutor = Executors.newSingleThreadExecutor { Thread(it, "test-background") }
-            val mainDispatcher = mainExecutor.asCoroutineDispatcher()
-            val backgroundDispatcher = backgroundExecutor.asCoroutineDispatcher()
-            Dispatchers.setMain(mainDispatcher)
-            try {
-                val coordinator = newCoordinator(scope = backgroundScope)
-                var invokingThreadName: String? = null
-                coordinator.registerBarTouchToggle { invokingThreadName = Thread.currentThread().name }
+            val coordinator = newCoordinator(scope = backgroundScope)
+            coordinator.beginStep("tap", tapParams)
+            runCurrent()
+            advanceTimeBy(ControlBarCoordinator.SESSION_IDLE_TIMEOUT_MS - 1_000)
+            runCurrent()
+            assertTrue(coordinator.state.value is ControlBarState.Running)
+            advanceTimeBy(1_001)
+            runCurrent()
+            val state = coordinator.state.value as ControlBarState.Ended
+            assertEquals(null, state.summary)
+        }
 
-                // Exactly what StepDispatcher.tapAtCoordinate does: call setBarTouchable from its
-                // own (background) dispatch context, found live on a real OnePlus to crash with
-                // "Only the original thread that created a view hierarchy can touch its views"
-                // before this fix.
-                withContext(backgroundDispatcher) {
-                    coordinator.setBarTouchable(false)
-                }
+    @Test
+    fun `touchSession starts a session with the Looking at the screen caption when none is running`() =
+        runTest {
+            val coordinator = newCoordinator(scope = backgroundScope)
+            coordinator.touchSession()
+            runCurrent()
+            val state = coordinator.state.value as ControlBarState.Running
+            assertEquals(ControlBarCoordinator.LOOKING_AT_SCREEN_CAPTION, state.caption)
+            assertEquals(fixedTarget, state.returnTarget)
+        }
 
-                assertEquals("test-main", invokingThreadName)
-            } finally {
-                Dispatchers.resetMain()
-                mainExecutor.shutdown()
-                backgroundExecutor.shutdown()
-            }
+    @Test
+    fun `touchSession on a running session keeps the caption and pushes the fallback end out by another 180s`() =
+        runTest {
+            val coordinator = newCoordinator(scope = backgroundScope)
+            coordinator.beginStep("tap", tapParams)
+            runCurrent()
+            advanceTimeBy(ControlBarCoordinator.SESSION_IDLE_TIMEOUT_MS - 1_000)
+            runCurrent()
+            coordinator.touchSession() // refreshes the timers 1s before the old deadline
+            runCurrent()
+            advanceTimeBy(1_000) // the ORIGINAL fallback deadline - must not fire
+            runCurrent()
+            assertTrue(coordinator.state.value is ControlBarState.Running)
+            val running = coordinator.state.value as ControlBarState.Running
+            assertEquals("Tapping \"x\"…", running.caption) // caption unchanged by touchSession
+            advanceTimeBy(ControlBarCoordinator.SESSION_IDLE_TIMEOUT_MS + 1) // the NEW deadline
+            runCurrent()
+            assertTrue(coordinator.state.value is ControlBarState.Ended)
         }
 }

@@ -48,6 +48,8 @@ import uk.co.drhconsulting.droidthumb.services.apps.AppLabelResolver
 import uk.co.drhconsulting.droidthumb.services.apps.AppLabelResolverImpl
 import uk.co.drhconsulting.droidthumb.services.apps.AppManager
 import uk.co.drhconsulting.droidthumb.services.apps.AppManagerImpl
+import uk.co.drhconsulting.droidthumb.services.controlbar.ControlBarGeometry
+import uk.co.drhconsulting.droidthumb.services.controlbar.ControlBarGeometryImpl
 import uk.co.drhconsulting.droidthumb.services.controlbar.ControlBarTimeoutScheduler
 import uk.co.drhconsulting.droidthumb.services.controlbar.ControlBarTimeoutSchedulerImpl
 import uk.co.drhconsulting.droidthumb.services.controlbar.CurrentForegroundAppProvider
@@ -251,4 +253,8 @@ abstract class ServiceModule {
     @Binds
     @Singleton
     abstract fun bindControlBarTimeoutScheduler(impl: ControlBarTimeoutSchedulerImpl): ControlBarTimeoutScheduler
+
+    @Binds
+    @Singleton
+    abstract fun bindControlBarGeometry(impl: ControlBarGeometryImpl): ControlBarGeometry
 }

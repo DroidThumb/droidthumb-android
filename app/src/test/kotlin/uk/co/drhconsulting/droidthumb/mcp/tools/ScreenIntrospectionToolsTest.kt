@@ -37,6 +37,7 @@ import uk.co.drhconsulting.droidthumb.services.accessibility.PaginationTestTrees
 import uk.co.drhconsulting.droidthumb.services.accessibility.ScreenInfo
 import uk.co.drhconsulting.droidthumb.services.accessibility.ScreenStateSnapshotCacheImpl
 import uk.co.drhconsulting.droidthumb.services.accessibility.WebViewNodeMerger
+import uk.co.drhconsulting.droidthumb.services.controlbar.ControlBarGeometry
 import uk.co.drhconsulting.droidthumb.services.screencapture.ScreenCaptureProvider
 import uk.co.drhconsulting.droidthumb.services.screencapture.ScreenshotAnnotator
 import uk.co.drhconsulting.droidthumb.services.screencapture.ScreenshotEncoder
@@ -50,6 +51,7 @@ class ScreenIntrospectionToolsTest {
     private lateinit var mockScreenshotAnnotator: ScreenshotAnnotator
     private lateinit var mockScreenshotEncoder: ScreenshotEncoder
     private lateinit var mockNodeCache: AccessibilityNodeCache
+    private lateinit var mockControlBarGeometry: ControlBarGeometry
     private lateinit var mockRootNode: AccessibilityNodeInfo
     private lateinit var mockWindowInfo: AccessibilityWindowInfo
 
@@ -62,6 +64,8 @@ class ScreenIntrospectionToolsTest {
         mockScreenshotAnnotator = mockk(relaxed = true)
         mockScreenshotEncoder = mockk(relaxed = true)
         mockNodeCache = mockk<AccessibilityNodeCache>(relaxed = true)
+        mockControlBarGeometry = mockk<ControlBarGeometry>()
+        coEvery { mockControlBarGeometry.barBounds() } returns null
         mockRootNode = mockk<AccessibilityNodeInfo>(relaxed = true)
         mockWindowInfo = mockk<AccessibilityWindowInfo>(relaxed = true)
         // countKeptNodes (an extension fn) walks the tree via shouldKeepNode; stub it on the strict
@@ -165,6 +169,7 @@ class ScreenIntrospectionToolsTest {
                     mockNodeCache,
                     ScreenStateSnapshotCacheImpl(),
                     WebViewNodeMerger(),
+                    mockControlBarGeometry,
                 )
         }
 
@@ -474,6 +479,7 @@ class ScreenIntrospectionToolsTest {
                     mockNodeCache,
                     realCache,
                     WebViewNodeMerger(),
+                    mockControlBarGeometry,
                 )
         }
 

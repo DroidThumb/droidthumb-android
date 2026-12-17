@@ -230,6 +230,7 @@ object HandlerTestHarness {
                 cache,
                 d.screenStateSnapshotCache,
                 WebViewNodeMerger(),
+                mockk(relaxed = true),
             )
         return mapOf(
             "get_screen_state" to getScreenState::execute,
