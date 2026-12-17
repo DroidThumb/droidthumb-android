@@ -17,7 +17,7 @@ APP_ID := uk.co.drhconsulting.droidthumb
 APP_ID_DEBUG := $(APP_ID).debug
 # Kotlin source package (AGP `namespace`) — unchanged by the applicationId rename in commit
 # 800198a, so component class names (below) still resolve under this prefix, not APP_ID.
-PKG := com.danielealbano.androidremotecontrolmcp
+PKG := uk.co.drhconsulting.droidthumb
 EMULATOR_NAME := mcp_test_emulator
 EMULATOR_DEVICE := pixel_6
 EMULATOR_API := 34
@@ -204,7 +204,7 @@ stop-emulator: ## Stop running emulator
 # ─────────────────────────────────────────────────────────────────────────────
 
 logs: ## Show app logs (filtered by MCP tags)
-	$(ADB) logcat -s "MCP:*" "AndroidRemoteControl:*"
+	$(ADB) logcat -s "MCP:*"
 
 logs-clear: ## Clear logcat buffer
 	$(ADB) logcat -c

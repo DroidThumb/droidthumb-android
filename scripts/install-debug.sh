@@ -18,7 +18,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 APP_ID="uk.co.drhconsulting.droidthumb.debug"
-PKG="com.danielealbano.androidremotecontrolmcp"
+PKG="uk.co.drhconsulting.droidthumb"
 ACCESSIBILITY_SERVICE="$APP_ID/$PKG.services.accessibility.McpAccessibilityService"
 NOTIFICATION_LISTENER="$APP_ID/$PKG.services.notifications.McpNotificationListenerService"
 APK="app/build/outputs/apk/debug/app-debug.apk"

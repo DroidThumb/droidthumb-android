@@ -11,7 +11,7 @@ Replace `<app-id>` with the application ID for your build:
 - **Debug**: `uk.co.drhconsulting.droidthumb.debug`
 - **Release**: `uk.co.drhconsulting.droidthumb`
 
-> **Note**: the **class names do not change** with the application ID. The Accessibility and Notification Listener component names below always use the source package (`com.danielealbano.androidremotecontrolmcp.services.*`).
+> **Note**: the **class names do not change** with the application ID. The Accessibility and Notification Listener component names below always use the source package (`uk.co.drhconsulting.droidthumb.services.*`).
 
 ## Permission categories
 
@@ -40,7 +40,7 @@ Required for UI introspection, action execution, and screenshots (core functiona
 
 ```bash
 adb shell settings put secure enabled_accessibility_services \
-  <app-id>/com.danielealbano.androidremotecontrolmcp.services.accessibility.McpAccessibilityService
+  <app-id>/uk.co.drhconsulting.droidthumb.services.accessibility.McpAccessibilityService
 adb shell settings put secure accessibility_enabled 1
 ```
 
@@ -50,14 +50,14 @@ Required for Event Channel notification events.
 
 ```bash
 adb shell cmd notification allow_listener \
-  <app-id>/com.danielealbano.androidremotecontrolmcp.services.notifications.McpNotificationListenerService
+  <app-id>/uk.co.drhconsulting.droidthumb.services.notifications.McpNotificationListenerService
 ```
 
 If `cmd notification allow_listener` is unavailable on your platform image, use the secure setting instead:
 
 ```bash
 adb shell settings put secure enabled_notification_listeners \
-  <app-id>/com.danielealbano.androidremotecontrolmcp.services.notifications.McpNotificationListenerService
+  <app-id>/uk.co.drhconsulting.droidthumb.services.notifications.McpNotificationListenerService
 ```
 
 ## One-shot script

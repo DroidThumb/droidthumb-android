@@ -1,0 +1,244 @@
+@file:Suppress("TooManyFunctions")
+
+package uk.co.drhconsulting.droidthumb.mcp.tools
+
+import android.util.Log
+import kotlinx.serialization.json.JsonObject
+import uk.co.drhconsulting.droidthumb.mcp.McpToolException
+import uk.co.drhconsulting.droidthumb.services.accessibility.ActionExecutor
+import uk.co.drhconsulting.droidthumb.services.accessibility.ScrollAmount
+import uk.co.drhconsulting.droidthumb.services.accessibility.ScrollDirection
+import javax.inject.Inject
+
+// ─────────────────────────────────────────────────────────────────────────────
+// tap
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * MCP tool handler for `tap`.
+ *
+ * Performs a single tap at the specified coordinates.
+ *
+ * **Input**: `{ "x": <number>, "y": <number> }`
+ * **Output**: `{ "content": [{ "type": "text", "text": "Tap executed at (x, y)" }] }`
+ */
+class TapTool
+    @Inject
+    constructor(
+        private val actionExecutor: ActionExecutor,
+    ) {
+        suspend fun execute(arguments: JsonObject?): ToolResult {
+            val x = McpToolUtils.requireFloat(arguments, "x")
+            val y = McpToolUtils.requireFloat(arguments, "y")
+            McpToolUtils.validateNonNegative(x, "x")
+            McpToolUtils.validateNonNegative(y, "y")
+
+            Log.d(TAG, "Executing tap at ($x, $y)")
+            val result = actionExecutor.tap(x, y)
+            return McpToolUtils.handleActionResult(result, "Tap executed at (${x.toInt()}, ${y.toInt()})")
+        }
+
+        companion object {
+            const val TOOL_NAME = "tap"
+            private const val TAG = "MCP:TapTool"
+        }
+    }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// long_press
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * MCP tool handler for `long_press`.
+ *
+ * Performs a long press at the specified coordinates.
+ *
+ * **Input**: `{ "x": <number>, "y": <number>, "duration": <number> }`
+ * **Output**: `{ "content": [{ "type": "text", "text": "Long press executed at (x, y) for Nms" }] }`
+ */
+class LongPressTool
+    @Inject
+    constructor(
+        private val actionExecutor: ActionExecutor,
+    ) {
+        suspend fun execute(arguments: JsonObject?): ToolResult {
+            val x = McpToolUtils.requireFloat(arguments, "x")
+            val y = McpToolUtils.requireFloat(arguments, "y")
+            val duration = McpToolUtils.optionalLong(arguments, "duration", DEFAULT_DURATION_MS)
+            McpToolUtils.validateNonNegative(x, "x")
+            McpToolUtils.validateNonNegative(y, "y")
+            McpToolUtils.validatePositiveRange(duration, "duration", McpToolUtils.MAX_DURATION_MS)
+
+            Log.d(TAG, "Executing long press at ($x, $y) for ${duration}ms")
+            val result = actionExecutor.longPress(x, y, duration)
+            return McpToolUtils.handleActionResult(
+                result,
+                "Long press executed at (${x.toInt()}, ${y.toInt()}) for ${duration}ms",
+            )
+        }
+
+        companion object {
+            const val TOOL_NAME = "long_press"
+            private const val TAG = "MCP:LongPressTool"
+            private const val DEFAULT_DURATION_MS = 1000L
+        }
+    }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// double_tap
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * MCP tool handler for `double_tap`.
+ *
+ * Performs a double tap at the specified coordinates.
+ *
+ * **Input**: `{ "x": <number>, "y": <number> }`
+ * **Output**: `{ "content": [{ "type": "text", "text": "Double tap executed at (x, y)" }] }`
+ */
+class DoubleTapTool
+    @Inject
+    constructor(
+        private val actionExecutor: ActionExecutor,
+    ) {
+        suspend fun execute(arguments: JsonObject?): ToolResult {
+            val x = McpToolUtils.requireFloat(arguments, "x")
+            val y = McpToolUtils.requireFloat(arguments, "y")
+            McpToolUtils.validateNonNegative(x, "x")
+            McpToolUtils.validateNonNegative(y, "y")
+
+            Log.d(TAG, "Executing double tap at ($x, $y)")
+            val result = actionExecutor.doubleTap(x, y)
+            return McpToolUtils.handleActionResult(
+                result,
+                "Double tap executed at (${x.toInt()}, ${y.toInt()})",
+            )
+        }
+
+        companion object {
+            const val TOOL_NAME = "double_tap"
+            private const val TAG = "MCP:DoubleTapTool"
+        }
+    }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// swipe
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * MCP tool handler for `swipe`.
+ *
+ * Performs a swipe gesture from one point to another.
+ *
+ * **Input**: `{ "x1": <number>, "y1": <number>, "x2": <number>, "y2": <number>, "duration": <number> }`
+ * **Output**: `{ "content": [{ "type": "text", "text": "Swipe executed from (...) to (...) over Nms" }] }`
+ */
+class SwipeTool
+    @Inject
+    constructor(
+        private val actionExecutor: ActionExecutor,
+    ) {
+        suspend fun execute(arguments: JsonObject?): ToolResult {
+            val x1 = McpToolUtils.requireFloat(arguments, "x1")
+            val y1 = McpToolUtils.requireFloat(arguments, "y1")
+            val x2 = McpToolUtils.requireFloat(arguments, "x2")
+            val y2 = McpToolUtils.requireFloat(arguments, "y2")
+            val duration = McpToolUtils.optionalLong(arguments, "duration", DEFAULT_DURATION_MS)
+            McpToolUtils.validateNonNegative(x1, "x1")
+            McpToolUtils.validateNonNegative(y1, "y1")
+            McpToolUtils.validateNonNegative(x2, "x2")
+            McpToolUtils.validateNonNegative(y2, "y2")
+            McpToolUtils.validatePositiveRange(duration, "duration", McpToolUtils.MAX_DURATION_MS)
+
+            Log.d(TAG, "Executing swipe from ($x1, $y1) to ($x2, $y2) over ${duration}ms")
+            val result = actionExecutor.swipe(x1, y1, x2, y2, duration)
+            return McpToolUtils.handleActionResult(
+                result,
+                "Swipe executed from (${x1.toInt()}, ${y1.toInt()}) to " +
+                    "(${x2.toInt()}, ${y2.toInt()}) over ${duration}ms",
+            )
+        }
+
+        companion object {
+            const val TOOL_NAME = "swipe"
+            private const val TAG = "MCP:SwipeTool"
+            private const val DEFAULT_DURATION_MS = 300L
+        }
+    }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// scroll
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * MCP tool handler for `scroll`.
+ *
+ * Scrolls the screen in a specified direction.
+ *
+ * **Input**: `{ "direction": "up"|"down"|"left"|"right", "amount": "small"|"medium"|"large" }`
+ * **Output**: `{ "content": [{ "type": "text", "text": "Scroll down (medium) executed" }] }`
+ */
+class ScrollTool
+    @Inject
+    constructor(
+        private val actionExecutor: ActionExecutor,
+    ) {
+        @Suppress("ThrowsCount")
+        suspend fun execute(arguments: JsonObject?): ToolResult {
+            val directionStr = McpToolUtils.requireString(arguments, "direction")
+            val amountStr = McpToolUtils.optionalString(arguments, "amount", "medium")
+            val variance = McpToolUtils.optionalFloat(arguments, "variance", DEFAULT_VARIANCE)
+
+            val direction =
+                when (directionStr.lowercase()) {
+                    "up" -> ScrollDirection.UP
+
+                    "down" -> ScrollDirection.DOWN
+
+                    "left" -> ScrollDirection.LEFT
+
+                    "right" -> ScrollDirection.RIGHT
+
+                    else -> throw McpToolException.InvalidParams(
+                        "Parameter 'direction' must be one of: up, down, left, right. Got: '$directionStr'",
+                    )
+                }
+
+            val amount =
+                when (amountStr.lowercase()) {
+                    "small" -> ScrollAmount.SMALL
+
+                    "medium" -> ScrollAmount.MEDIUM
+
+                    "large" -> ScrollAmount.LARGE
+
+                    else -> throw McpToolException.InvalidParams(
+                        "Parameter 'amount' must be one of: small, medium, large. Got: '$amountStr'",
+                    )
+                }
+
+            McpToolUtils.validateNonNegative(variance, "variance")
+            if (variance > MAX_VARIANCE) {
+                throw McpToolException.InvalidParams(
+                    "Parameter 'variance' must be between 0 and ${MAX_VARIANCE.toInt()}, got: $variance",
+                )
+            }
+
+            val variancePercent = variance / PERCENT_DIVISOR
+
+            Log.d(TAG, "Executing scroll ${direction.name} with amount ${amount.name}, variance $variance%")
+            val result = actionExecutor.scroll(direction, amount, variancePercent)
+            return McpToolUtils.handleActionResult(
+                result,
+                "Scroll ${directionStr.lowercase()} (${amountStr.lowercase()}) executed",
+            )
+        }
+
+        companion object {
+            const val TOOL_NAME = "scroll"
+            private const val TAG = "MCP:ScrollTool"
+            private const val PERCENT_DIVISOR = 100f
+            private val DEFAULT_VARIANCE = ActionExecutor.DEFAULT_SCROLL_VARIANCE_PERCENT * PERCENT_DIVISOR
+            private val MAX_VARIANCE = ActionExecutor.MAX_SCROLL_VARIANCE_PERCENT * PERCENT_DIVISOR
+        }
+    }

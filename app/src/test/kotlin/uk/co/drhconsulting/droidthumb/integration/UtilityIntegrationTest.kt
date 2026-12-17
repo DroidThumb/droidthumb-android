@@ -1,0 +1,205 @@
+package uk.co.drhconsulting.droidthumb.integration
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.SystemClock
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Test
+import uk.co.drhconsulting.droidthumb.mcp.tools.ToolContent
+import uk.co.drhconsulting.droidthumb.mcp.tools.stripUntrustedWarning
+import uk.co.drhconsulting.droidthumb.services.accessibility.AccessibilityNodeData
+import uk.co.drhconsulting.droidthumb.services.accessibility.BoundsData
+import uk.co.drhconsulting.droidthumb.services.accessibility.ElementInfo
+import uk.co.drhconsulting.droidthumb.services.accessibility.FindBy
+import uk.co.drhconsulting.droidthumb.services.accessibility.ScreenInfo
+import uk.co.drhconsulting.droidthumb.services.accessibility.WindowData
+
+@DisplayName("Utility Integration Tests")
+class UtilityIntegrationTest {
+    private val sampleTree =
+        AccessibilityNodeData(
+            id = "node_root",
+            className = "android.widget.FrameLayout",
+            bounds = BoundsData(0, 0, 1080, 2400),
+            visible = true,
+            children =
+                listOf(
+                    AccessibilityNodeData(
+                        id = "node_a",
+                        className = "android.widget.Button",
+                        text = "Hello World",
+                        contentDescription = "A button",
+                        bounds = BoundsData(50, 800, 250, 1000),
+                        clickable = true,
+                        enabled = true,
+                        visible = true,
+                    ),
+                    AccessibilityNodeData(
+                        id = "node_b",
+                        className = "android.widget.TextView",
+                        bounds = BoundsData(50, 1000, 250, 1200),
+                        visible = true,
+                        enabled = true,
+                    ),
+                ),
+        )
+
+    private val sampleScreenInfo =
+        ScreenInfo(
+            width = 1080,
+            height = 2400,
+            densityDpi = 420,
+            orientation = "portrait",
+        )
+
+    private val sampleElementInfoA =
+        ElementInfo(
+            id = "node_a",
+            text = "Hello World",
+            contentDescription = "A button",
+            className = "android.widget.Button",
+            bounds = BoundsData(50, 800, 250, 1000),
+            clickable = true,
+            enabled = true,
+            visible = true,
+        )
+
+    @BeforeEach
+    fun setUp() {
+        HandlerTestHarness.mockAndroidLog()
+    }
+
+    @AfterEach
+    fun tearDown() {
+        HandlerTestHarness.unmockAndroidLog()
+    }
+
+    @Test
+    fun `get_clipboard returns clipboard content from mocked service`() =
+        runTest {
+            val deps = HandlerTestHarness.createMockDependencies()
+            val mockContext = mockk<Context>()
+            val mockClipboardManager = mockk<ClipboardManager>()
+            val mockClipData = mockk<ClipData>()
+            val mockItem = mockk<ClipData.Item>()
+
+            every { deps.accessibilityServiceProvider.getContext() } returns mockContext
+            every {
+                mockContext.getSystemService(ClipboardManager::class.java)
+            } returns mockClipboardManager
+            every { mockClipboardManager.primaryClip } returns mockClipData
+            every { mockClipData.itemCount } returns 1
+            every { mockClipData.getItemAt(0) } returns mockItem
+            every { mockItem.text } returns "clipboard text"
+
+            HandlerTestHarness.withTools(deps) { client, _ ->
+                val result =
+                    client.callTool(
+                        name = "android_get_clipboard",
+                        arguments = emptyMap(),
+                    )
+                assertNotEquals(true, result.isError)
+                assertTrue(result.content.isNotEmpty())
+
+                val textContent = (result.content[0] as ToolContent.Text).text
+                val parsed = Json.parseToJsonElement(stripUntrustedWarning(textContent)).jsonObject
+                assertEquals(
+                    "clipboard text",
+                    parsed["text"]?.jsonPrimitive?.content,
+                )
+            }
+        }
+
+    @Test
+    fun `set_clipboard sets content and returns success`() =
+        runTest {
+            val deps = HandlerTestHarness.createMockDependencies()
+            val mockContext = mockk<Context>()
+            val mockClipboardManager = mockk<ClipboardManager>(relaxed = true)
+
+            every { deps.accessibilityServiceProvider.getContext() } returns mockContext
+            every {
+                mockContext.getSystemService(ClipboardManager::class.java)
+            } returns mockClipboardManager
+
+            HandlerTestHarness.withTools(deps) { client, _ ->
+                val result =
+                    client.callTool(
+                        name = "android_set_clipboard",
+                        arguments = mapOf("text" to "new clipboard content"),
+                    )
+                assertNotEquals(true, result.isError)
+                assertTrue(result.content.isNotEmpty())
+            }
+        }
+
+    @Test
+    fun `wait_for_node success returns node_id in response`() =
+        runTest {
+            mockkStatic(SystemClock::class)
+            try {
+                every { SystemClock.elapsedRealtime() } returns 0L
+
+                val deps = HandlerTestHarness.createMockDependencies()
+                val mockRootNode =
+                    HandlerTestHarness.setupMultiWindowMock(deps, sampleTree, sampleScreenInfo)
+                // Stub raw node text so rawNodeExists() finds the match
+                every { mockRootNode.text } returns "Hello World"
+
+                every {
+                    deps.elementFinder.findElements(
+                        any<List<WindowData>>(),
+                        FindBy.TEXT,
+                        "Hello World",
+                        false,
+                    )
+                } returns listOf(sampleElementInfoA)
+
+                HandlerTestHarness.withTools(deps) { client, _ ->
+                    val result =
+                        client.callTool(
+                            name = "android_wait_for_node",
+                            arguments =
+                                mapOf(
+                                    "by" to "text",
+                                    "value" to "Hello World",
+                                    "timeout" to 5000,
+                                ),
+                        )
+                    assertNotEquals(true, result.isError)
+                    assertTrue(result.content.isNotEmpty())
+
+                    val textContent = (result.content[0] as ToolContent.Text).text
+                    val parsed = Json.parseToJsonElement(stripUntrustedWarning(textContent)).jsonObject
+                    assertEquals(
+                        true,
+                        parsed["found"]?.jsonPrimitive?.content?.toBoolean(),
+                    )
+                    assertEquals(
+                        "node_a",
+                        parsed["node"]
+                            ?.jsonObject
+                            ?.get("node_id")
+                            ?.jsonPrimitive
+                            ?.content,
+                    )
+                }
+            } finally {
+                unmockkStatic(SystemClock::class)
+            }
+        }
+}

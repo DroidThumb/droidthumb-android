@@ -1,5 +1,18 @@
 # Decisions log
 
+## Kotlin package renamed to uk.co.drhconsulting.droidthumb — 17 Dec 2026
+
+The repo has left the fork network, so the Kotlin package and Gradle `namespace` move from the
+fork's `com.danielealbano.androidremotecontrolmcp` to `uk.co.drhconsulting.droidthumb`. The
+`applicationId` (`uk.co.drhconsulting.droidthumb`, `.debug` suffix for debug) is unchanged, so
+installs, signing, Google sign-in, Keystore keys (device identity) and DataStore survive the
+update. Manifest components are named relative to `namespace`, so the accessibility service and
+the notification listener get new component names: Android treats them as new services and
+both must be enabled again after updating. Intent action strings now use the new prefix (all
+explicit, to non-exported receivers). Release APK assets are now `droidthumb-*.apk`. Old plans
+in `docs/plans/` keep the old package name as history. The original author's copyright line
+stays in LICENSE.md, as the MIT licence requires.
+
 ## A9: clickable-parent tap fallback and text/content_desc cross-matching — Dec 2026
 
 A selector tap on a node that isn't clickable now clicks its nearest clickable, enabled ancestor
