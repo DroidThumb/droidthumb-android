@@ -196,6 +196,18 @@ class StepDispatcherTest {
         }
 
     @Test
+    fun `tap's auto-wait passes also_other_label = true to wait_for_node`() =
+        runTest {
+            coEvery { clickNodeTool.execute(any()) } returns ok
+            dispatcher.dispatch(step("tap", selectorParams()))
+            coVerify {
+                waitForNodeTool.execute(
+                    match { it["also_other_label"]?.jsonPrimitive?.booleanOrNull == true },
+                )
+            }
+        }
+
+    @Test
     fun `tap with selector never appearing fails without ever calling click_node`() =
         runTest {
             val timeoutJson = """{"found":false,"elapsedMs":5000,"attempts":10,"message":"timed out"}"""

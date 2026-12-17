@@ -15,6 +15,7 @@ import com.danielealbano.androidremotecontrolmcp.services.accessibility.FindBy
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -155,6 +156,7 @@ class WaitForNodeTool
     ) {
         @Suppress(
             "CyclomaticComplexity",
+            "CyclomaticComplexMethod",
             "LongMethod",
             "ThrowsCount",
             "InstanceOfCheckForException",
@@ -189,6 +191,13 @@ class WaitForNodeTool
                 )
             }
 
+            // A9: with also_other_label=true, a `text` search also matches a node whose
+            // contentDescription contains the value, and vice versa — read_screen shows web
+            // content descriptions in the text column, so the AI often waits on the other field.
+            // Ignored for resource_id and class_name (identifiers, not labels).
+            val alsoOtherLabel = arguments["also_other_label"]?.jsonPrimitive?.booleanOrNull ?: false
+            val otherFindBy = crossLabelFindBy(findBy).takeIf { alsoOtherLabel }
+
             // Poll loop
             val startTime = SystemClock.elapsedRealtime()
             var attemptCount = 0
@@ -198,12 +207,20 @@ class WaitForNodeTool
 
                 try {
                     // Phase 1: lightweight raw-node existence check (no intermediate objects, no cache)
-                    val exists = rawNodeExists(findBy, value, accessibilityServiceProvider)
+                    val exists =
+                        rawNodeExists(findBy, value, accessibilityServiceProvider) ||
+                            otherFindBy?.let { rawNodeExists(it, value, accessibilityServiceProvider) } == true
 
                     if (exists) {
                         // Phase 2: full parse to build response and populate cache
                         val multiWindowResult = getFreshWindows(treeParser, accessibilityServiceProvider, nodeCache)
-                        val elements = elementFinder.findElements(multiWindowResult.windows, findBy, value, false)
+                        val elements =
+                            elementFinder.findElements(multiWindowResult.windows, findBy, value, false) +
+                                (
+                                    otherFindBy?.let {
+                                        elementFinder.findElements(multiWindowResult.windows, it, value, false)
+                                    } ?: emptyList()
+                                )
 
                         if (elements.isNotEmpty()) {
                             val element = elements.first()
@@ -258,6 +275,17 @@ class WaitForNodeTool
             // step latency while covering realistic waits (slow page loads, network-bound screens).
             internal const val MAX_TIMEOUT_MS = 120000L
         }
+    }
+
+/**
+ * The other human-readable label field for A9's `also_other_label` cross-matching: `text` ↔
+ * `content_desc`. Null for `resource_id`/`class_name` — identifiers never cross-match.
+ */
+internal fun crossLabelFindBy(findBy: FindBy): FindBy? =
+    when (findBy) {
+        FindBy.TEXT -> FindBy.CONTENT_DESC
+        FindBy.CONTENT_DESC -> FindBy.TEXT
+        FindBy.RESOURCE_ID, FindBy.CLASS_NAME -> null
     }
 
 /**

@@ -438,6 +438,9 @@ class StepDispatcher
                         put("by", byWireName(by))
                         put("value", value)
                         put("timeout", timeoutMs)
+                        // A9: read_screen shows web content descriptions in the text column, so the
+                        // auto-wait matches either label field, like the resolve itself does.
+                        put("also_other_label", true)
                     },
                 )
             if (foundFalse(result)) {

@@ -43,20 +43,50 @@ fun pickSelectorCandidate(selector: JsonObject): Triple<FindBy, String, Boolean>
  * @throws McpToolException.NodeNotFound if nothing in [windows] matches.
  * @throws McpToolException.InvalidParams if [selector] has none of the four field candidates.
  */
+@Suppress("ThrowsCount")
 fun resolveSelectorNodeId(
     windows: List<WindowData>,
     elementFinder: ElementFinder,
     selector: JsonObject,
 ): String {
     val (by, value, exact) = pickSelectorCandidate(selector)
-    val matches = elementFinder.findElements(windows, by, value, exact)
     val index = selector["index"]?.jsonPrimitive?.intOrNull ?: 0
-    return matches.getOrNull(index)?.id
+    val matches = elementFinder.findElements(windows, by, value, exact)
+    if (matches.isNotEmpty()) {
+        return matches.getOrNull(index)?.id
+            ?: throw nodeNotFoundForSelector(by, value, index, matches.size)
+    }
+    // A9 fallback: `read_screen` routes a web node's contentDescription into its text column
+    // (WebViewNodeMerger), so an LLM often sends {text: X} for a node that only has
+    // contentDescription X in the raw tree. Only when the primary field found nothing at all,
+    // and only for the two human-readable label fields, retry with the other one. The label
+    // fields always search case-insensitive contains (`exactMatch = false`), like their primary
+    // search — the third element of `pickSelectorCandidate` is only `true` for identifiers.
+    val fallbackBy =
+        when (by) {
+            FindBy.TEXT -> FindBy.CONTENT_DESC
+            FindBy.CONTENT_DESC -> FindBy.TEXT
+            else -> throw nodeNotFoundForSelector(by, value, index, 0)
+        }
+    val fallbackMatches = elementFinder.findElements(windows, fallbackBy, value, false)
+    return fallbackMatches.getOrNull(index)?.id
         ?: throw McpToolException.NodeNotFound(
-            "No node matched selector {${by.name.lowercase()}: \"$value\"}" +
-                if (index != 0) " at index $index (${matches.size} match(es) found)" else "",
+            "No node matched selector {${by.name.lowercase()}: \"$value\"} " +
+                "(also checked ${fallbackBy.name.lowercase()})" +
+                if (index != 0) " at index $index (${fallbackMatches.size} match(es) found)" else "",
         )
 }
+
+private fun nodeNotFoundForSelector(
+    by: FindBy,
+    value: String,
+    index: Int,
+    matchCount: Int,
+): McpToolException.NodeNotFound =
+    McpToolException.NodeNotFound(
+        "No node matched selector {${by.name.lowercase()}: \"$value\"}" +
+            if (index != 0) " at index $index ($matchCount match(es) found)" else "",
+    )
 
 /**
  * Builds a wire selector object describing [node], using the same field priority
@@ -103,6 +133,92 @@ fun findNodeAtPoint(
         }
     }
     return null
+}
+
+/**
+ * The node a `click_node` tap should act on: either the resolved node itself, or the nearest
+ * clickable ancestor to fall through to (plan A9) — or nothing, with the resolved node's own
+ * centre so the caller's error can point the agent at a coordinate tap.
+ */
+sealed class ClickTarget {
+    /** Click this node: either the resolved node itself (when clickable) or its nearest eligible clickable ancestor. */
+    data class Node(
+        val id: String,
+    ) : ClickTarget()
+
+    /** No clickable node to act on; [emptyBounds] when the resolved node's width or height is zero. */
+    data class None(
+        val centreX: Int,
+        val centreY: Int,
+        val emptyBounds: Boolean,
+    ) : ClickTarget()
+}
+
+/**
+ * Picks the node [nodeId]'s tap should actually click: [nodeId] itself when its parsed `clickable`
+ * is true (unchanged behaviour), otherwise the nearest ancestor (walking up from the parent) for
+ * which ALL hold — `clickable`, `enabled`, its bounds contain the matched node's bounds centre
+ * (same half-open rule as [containsPoint]), it is not the window's root node, and its bounds are
+ * not equal to the window root's bounds (a full-window clickable container would click the whole
+ * screen). Plan A9.
+ *
+ * @return [ClickTarget.None] carrying the node's bounds centre (integer division) when no
+ *   eligible ancestor exists; [emptyBounds] is true when the node's own bounds are degenerate.
+ * @throws McpToolException.NodeNotFound if [nodeId] isn't in any window's tree.
+ */
+@Suppress("ReturnCount", "ComplexCondition")
+fun findClickTarget(
+    windows: List<WindowData>,
+    nodeId: String,
+): ClickTarget {
+    for (window in windows) {
+        val path = mutableListOf<AccessibilityNodeData>()
+        if (!findPathToNode(window.tree, nodeId, path)) continue
+
+        val target = path.last()
+        val centreX = (target.bounds.left + target.bounds.right) / 2
+        val centreY = (target.bounds.top + target.bounds.bottom) / 2
+
+        if (target.clickable) return ClickTarget.Node(target.id)
+
+        // path[0] is the window root; skip it by index, and skip any ancestor whose bounds
+        // equal the root's (a container covering the whole window).
+        for (i in path.size - 2 downTo 1) {
+            val ancestor = path[i]
+            if (ancestor.clickable &&
+                ancestor.enabled &&
+                containsPoint(ancestor.bounds, centreX, centreY) &&
+                ancestor.bounds != window.tree.bounds
+            ) {
+                return ClickTarget.Node(ancestor.id)
+            }
+        }
+
+        return ClickTarget.None(
+            centreX = centreX,
+            centreY = centreY,
+            emptyBounds =
+                target.bounds.right - target.bounds.left <= 0 ||
+                    target.bounds.bottom - target.bounds.top <= 0,
+        )
+    }
+    throw McpToolException.NodeNotFound("Node '$nodeId' not found in accessibility tree")
+}
+
+/** Builds the path from [root] to the node with [targetId]; true when found, with [path] root → target. */
+@Suppress("ReturnCount")
+private fun findPathToNode(
+    root: AccessibilityNodeData,
+    targetId: String,
+    path: MutableList<AccessibilityNodeData>,
+): Boolean {
+    path.add(root)
+    if (root.id == targetId) return true
+    for (child in root.children) {
+        if (findPathToNode(child, targetId, path)) return true
+    }
+    path.removeAt(path.size - 1)
+    return false
 }
 
 private fun collectPathAtPoint(
