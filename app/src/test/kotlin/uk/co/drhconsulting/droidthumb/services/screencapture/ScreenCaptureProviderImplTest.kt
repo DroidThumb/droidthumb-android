@@ -1,0 +1,214 @@
+package uk.co.drhconsulting.droidthumb.services.screencapture
+
+import android.graphics.Bitmap
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.coVerifyOrder
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Nested
+import org.junit.jupiter.api.Test
+import uk.co.drhconsulting.droidthumb.services.accessibility.AccessibilityServiceProvider
+import uk.co.drhconsulting.droidthumb.services.accessibility.McpAccessibilityService
+
+@DisplayName("ScreenCaptureProviderImplTest")
+class ScreenCaptureProviderImplTest {
+    private lateinit var screenshotEncoder: ScreenshotEncoder
+    private lateinit var mockApiLevelProvider: ApiLevelProvider
+    private lateinit var mockAccessibilityServiceProvider: AccessibilityServiceProvider
+    private lateinit var provider: ScreenCaptureProviderImpl
+    private lateinit var mockService: McpAccessibilityService
+
+    @BeforeEach
+    fun setup() {
+        screenshotEncoder = mockk(relaxed = true)
+        mockApiLevelProvider = mockk()
+        mockAccessibilityServiceProvider = mockk()
+        // Return API 30 (Android R) — minimum for screenshot capability
+        every { mockApiLevelProvider.getSdkInt() } returns 30
+
+        mockService = mockk(relaxed = true)
+        every { mockService.canTakeScreenshot() } returns true
+
+        // Configure the AccessibilityServiceProvider to report ready and return the mock service
+        every { mockAccessibilityServiceProvider.isReady() } returns true
+        every { mockAccessibilityServiceProvider.getContext() } returns mockService
+
+        provider = ScreenCaptureProviderImpl(screenshotEncoder, mockApiLevelProvider, mockAccessibilityServiceProvider)
+    }
+
+    @Nested
+    @DisplayName("captureScreenshotBitmap")
+    inner class CaptureScreenshotBitmapTests {
+        @Test
+        fun `returns resized bitmap on success`() =
+            runTest {
+                val originalBitmap = mockk<Bitmap>(relaxed = true)
+                val resizedBitmap = mockk<Bitmap>(relaxed = true)
+                coEvery { mockService.takeScreenshotBitmap() } returns originalBitmap
+                every {
+                    screenshotEncoder.resizeBitmapProportional(originalBitmap, 700, 700)
+                } returns resizedBitmap
+
+                val result = provider.captureScreenshotBitmap(maxWidth = 700, maxHeight = 700)
+
+                assertTrue(result.isSuccess)
+                assertEquals(resizedBitmap, result.getOrNull())
+                // Original bitmap recycled because a new (different) one was produced
+                verify(exactly = 1) { originalBitmap.recycle() }
+            }
+
+        @Test
+        fun `does not recycle bitmap when resize returns same instance`() =
+            runTest {
+                val bitmap = mockk<Bitmap>(relaxed = true)
+                coEvery { mockService.takeScreenshotBitmap() } returns bitmap
+                every {
+                    screenshotEncoder.resizeBitmapProportional(bitmap, 700, 700)
+                } returns bitmap // same instance
+
+                val result = provider.captureScreenshotBitmap(maxWidth = 700, maxHeight = 700)
+
+                assertTrue(result.isSuccess)
+                verify(exactly = 0) { bitmap.recycle() }
+            }
+
+        @Test
+        fun `returns failure when takeScreenshotBitmap returns null`() =
+            runTest {
+                coEvery { mockService.takeScreenshotBitmap() } returns null
+
+                val result = provider.captureScreenshotBitmap(maxWidth = 700, maxHeight = 700)
+
+                assertTrue(result.isFailure)
+                assertTrue(result.exceptionOrNull()?.message?.contains("Screenshot capture failed") == true)
+            }
+
+        @Test
+        fun `returns failure when service not available`() =
+            runTest {
+                every { mockAccessibilityServiceProvider.isReady() } returns false
+
+                val result = provider.captureScreenshotBitmap(maxWidth = 700, maxHeight = 700)
+
+                assertTrue(result.isFailure)
+                assertTrue(result.exceptionOrNull()?.message?.contains("Accessibility service not enabled") == true)
+            }
+
+        @Test
+        fun `recycles original bitmap when resize throws`() =
+            runTest {
+                val bitmap = mockk<Bitmap>(relaxed = true)
+                coEvery { mockService.takeScreenshotBitmap() } returns bitmap
+                every {
+                    screenshotEncoder.resizeBitmapProportional(bitmap, any(), any())
+                } throws RuntimeException("Resize failed")
+
+                val result = provider.captureScreenshotBitmap(maxWidth = 700, maxHeight = 700)
+
+                assertTrue(result.isFailure)
+                // Error message is generic (does not leak internal exception details)
+                assertTrue(result.exceptionOrNull()?.message == "Screenshot resize failed")
+                // Original bitmap must be recycled even on resize failure
+                verify(exactly = 1) { bitmap.recycle() }
+            }
+
+        @Test
+        fun `returns failure when API level below 30`() =
+            runTest {
+                every { mockApiLevelProvider.getSdkInt() } returns 29
+
+                val result = provider.captureScreenshotBitmap(maxWidth = 700, maxHeight = 700)
+
+                assertTrue(result.isFailure)
+                assertTrue(result.exceptionOrNull()?.message?.contains("Android 11") == true)
+            }
+
+        @Test
+        fun `passes through null maxWidth and maxHeight`() =
+            runTest {
+                val bitmap = mockk<Bitmap>(relaxed = true)
+                coEvery { mockService.takeScreenshotBitmap() } returns bitmap
+                every {
+                    screenshotEncoder.resizeBitmapProportional(bitmap, null, null)
+                } returns bitmap // no resize needed
+
+                val result = provider.captureScreenshotBitmap(maxWidth = null, maxHeight = null)
+
+                assertTrue(result.isSuccess)
+                verify(exactly = 0) { bitmap.recycle() }
+            }
+
+        @Test
+        fun `given a windowId on API 34, captureScreenshotBitmap prefers the per-window capture`() =
+            runTest {
+                every { mockApiLevelProvider.getSdkInt() } returns 34
+                val bitmap = mockk<Bitmap>(relaxed = true)
+                coEvery { mockService.takeScreenshotOfWindowBitmap(42) } returns bitmap
+                every { screenshotEncoder.resizeBitmapProportional(bitmap, 700, 700) } returns bitmap
+
+                val result = provider.captureScreenshotBitmap(maxWidth = 700, maxHeight = 700, windowId = 42)
+
+                assertTrue(result.isSuccess)
+                coVerify(exactly = 0) { mockService.takeScreenshotBitmap() }
+                coVerify(exactly = 0) { mockService.setOverlayHidden(any()) }
+            }
+
+        @Test
+        fun `given a windowId on API 33, captureScreenshotBitmap hides the overlay around whole-display capture`() =
+            runTest {
+                every { mockApiLevelProvider.getSdkInt() } returns 33
+                val bitmap = mockk<Bitmap>(relaxed = true)
+                coEvery { mockService.takeScreenshotBitmap() } returns bitmap
+                every { screenshotEncoder.resizeBitmapProportional(bitmap, 700, 700) } returns bitmap
+
+                val result = provider.captureScreenshotBitmap(maxWidth = 700, maxHeight = 700, windowId = 42)
+
+                assertTrue(result.isSuccess)
+                coVerifyOrder {
+                    mockService.setOverlayHidden(true)
+                    mockService.takeScreenshotBitmap()
+                    mockService.setOverlayHidden(false)
+                }
+            }
+
+        @Test
+        fun `a null windowId always uses whole-display capture regardless of API level`() =
+            runTest {
+                every { mockApiLevelProvider.getSdkInt() } returns 34
+                val bitmap = mockk<Bitmap>(relaxed = true)
+                coEvery { mockService.takeScreenshotBitmap() } returns bitmap
+                every { screenshotEncoder.resizeBitmapProportional(bitmap, 700, 700) } returns bitmap
+
+                val result = provider.captureScreenshotBitmap(maxWidth = 700, maxHeight = 700, windowId = null)
+
+                assertTrue(result.isSuccess)
+                coVerifyOrder {
+                    mockService.setOverlayHidden(true)
+                    mockService.takeScreenshotBitmap()
+                    mockService.setOverlayHidden(false)
+                }
+            }
+
+        @Test
+        fun `takeScreenshotOfWindowBitmap returning null falls back to whole-display capture`() =
+            runTest {
+                every { mockApiLevelProvider.getSdkInt() } returns 34
+                val bitmap = mockk<Bitmap>(relaxed = true)
+                coEvery { mockService.takeScreenshotOfWindowBitmap(42) } returns null
+                coEvery { mockService.takeScreenshotBitmap() } returns bitmap
+                every { screenshotEncoder.resizeBitmapProportional(bitmap, 700, 700) } returns bitmap
+
+                val result = provider.captureScreenshotBitmap(maxWidth = 700, maxHeight = 700, windowId = 42)
+
+                assertTrue(result.isSuccess)
+                assertEquals(bitmap, result.getOrNull())
+            }
+    }
+}

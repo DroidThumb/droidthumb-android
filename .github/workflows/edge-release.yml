@@ -215,7 +215,7 @@ jobs:
             exit 1
           fi
           cp "$debug_apk" \
-            "release-assets/android-remote-control-mcp-edge-debug.apk"
+            "release-assets/droidthumb-edge-debug.apk"
 
           release_apk="app/build/outputs/apk/release/app-release.apk"
           if [ ! -f "$release_apk" ]; then
@@ -223,7 +223,7 @@ jobs:
             exit 1
           fi
           cp "$release_apk" \
-            "release-assets/android-remote-control-mcp-edge-release.apk"
+            "release-assets/droidthumb-edge-release.apk"
 
           echo "### Edge Assets" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"

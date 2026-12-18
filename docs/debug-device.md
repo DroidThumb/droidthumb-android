@@ -192,13 +192,13 @@ from the built APK with `aapt dump badging` (not asserted from the Gradle config
 - **Artifact**: `app/build/outputs/apk/debug/app-debug.apk` (pre-merge: `apk/gms/debug/app-gms-debug.apk`, ≈273MB)
 - **applicationId**: `uk.co.drhconsulting.droidthumb.debug` (pre-merge: `…droidthumb.gms.debug`)
 - **versionName**: `1.12.0-dev.55+ab45f12` (git-derived, so it changes per commit)
-- **Main activity**: `com.danielealbano.androidremotecontrolmcp.ui.MainActivity` (namespace
+- **Main activity**: `uk.co.drhconsulting.droidthumb.ui.MainActivity` (namespace
   unchanged from the applicationId — see `docs/module-map.md` and `docs/build-notes.md` for why
   those two deliberately diverge)
 
 ```bash
 adb -s localhost:5555 install -r app/build/outputs/apk/debug/app-debug.apk
-adb -s localhost:5555 shell am start -W -n uk.co.drhconsulting.droidthumb.debug/com.danielealbano.androidremotecontrolmcp.ui.MainActivity
+adb -s localhost:5555 shell am start -W -n uk.co.drhconsulting.droidthumb.debug/uk.co.drhconsulting.droidthumb.ui.MainActivity
 ```
 
 **Verified 2026-09-24** against this container (pre-merge): install → `Success`; launch →

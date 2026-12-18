@@ -64,7 +64,7 @@ Versions as pinned in `gradle/libs.versions.toml` and verified in `docs/build-no
 ## Folder Structure
 
 ```
-app/src/main/kotlin/com/danielealbano/androidremotecontrolmcp/
+app/src/main/kotlin/uk/co/drhconsulting/droidthumb/
 ├── McpApplication.kt
 ├── data/model/            # ChannelEvent*, EventChannelConfig, ServerLogEntry, ScreenshotData, AppInfo, …
 ├── data/repository/       # SettingsRepository(+Impl), EventChannelSettings(+Impl), ServerLog*, SettingsChangeLogger

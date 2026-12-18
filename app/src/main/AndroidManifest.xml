@@ -27,14 +27,14 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:usesCleartextTraffic="true"
-        android:theme="@style/Theme.AndroidRemoteControlMcp"
+        android:theme="@style/Theme.DroidThumb"
         tools:targetApi="34">
 
         <!-- Main Activity -->
         <activity
             android:name=".ui.MainActivity"
             android:exported="true"
-            android:theme="@style/Theme.AndroidRemoteControlMcp">
+            android:theme="@style/Theme.DroidThumb">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

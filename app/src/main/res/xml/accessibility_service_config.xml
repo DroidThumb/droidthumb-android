@@ -9,4 +9,4 @@
     android:description="@string/accessibility_service_description"
     android:isAccessibilityTool="true"
     android:notificationTimeout="100"
-    android:settingsActivity="com.danielealbano.androidremotecontrolmcp.ui.MainActivity" />
+    android:settingsActivity="uk.co.drhconsulting.droidthumb.ui.MainActivity" />
