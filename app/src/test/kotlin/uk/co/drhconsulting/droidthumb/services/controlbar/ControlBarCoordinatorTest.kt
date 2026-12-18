@@ -8,6 +8,7 @@ import io.mockk.verify
 import io.mockk.verifyOrder
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -99,6 +100,29 @@ class ControlBarCoordinatorTest {
             val state = coordinator.state.value as ControlBarState.Running
             assertEquals(fixedTarget, state.returnTarget)
             assertEquals("Tapping \"x\"…", state.caption)
+        }
+
+    @Test
+    fun `beginStep emits one step pulse - touchSession and taskDone emit none`() =
+        runTest {
+            val coordinator = newCoordinator(scope = backgroundScope)
+            val pulses = mutableListOf<Unit>()
+            backgroundScope.launch { coordinator.stepPulses.collect { pulses.add(Unit) } }
+            runCurrent() // let the collector subscribe before anything emits
+
+            coordinator.beginStep("tap", tapParams)
+            runCurrent()
+            assertEquals(1, pulses.size)
+
+            // read_screen keeps the session alive without a pulse (decision 6)...
+            coordinator.touchSession()
+            runCurrent()
+            assertEquals(1, pulses.size)
+
+            // ...and task_done ends it without one (decision 1).
+            coordinator.taskDone(null)
+            runCurrent()
+            assertEquals(1, pulses.size)
         }
 
     @Test

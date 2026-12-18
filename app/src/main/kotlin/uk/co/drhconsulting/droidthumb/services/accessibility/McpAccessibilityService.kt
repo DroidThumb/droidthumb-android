@@ -52,7 +52,7 @@ import uk.co.drhconsulting.droidthumb.services.controlbar.OverlayLifecycleOwner
 import uk.co.drhconsulting.droidthumb.services.power.KeepAwakeController
 import uk.co.drhconsulting.droidthumb.ui.components.controlbar.ControlBarCallbacks
 import uk.co.drhconsulting.droidthumb.ui.components.controlbar.ControlBarOverlay
-import uk.co.drhconsulting.droidthumb.ui.components.controlbar.EdgeGlow
+import uk.co.drhconsulting.droidthumb.ui.components.controlbar.EdgeGlowView
 import java.util.concurrent.Executor
 import kotlin.coroutines.resume
 
@@ -97,13 +97,10 @@ class McpAccessibilityService : AccessibilityService() {
     private var barView: ComposeView? = null
 
     @Volatile
-    private var glowView: ComposeView? = null
+    private var glowView: EdgeGlowView? = null
 
     @Volatile
     private var barLifecycleOwner: OverlayLifecycleOwner? = null
-
-    @Volatile
-    private var glowLifecycleOwner: OverlayLifecycleOwner? = null
 
     @Volatile
     private var barLayoutParams: WindowManager.LayoutParams? = null
@@ -131,6 +128,7 @@ class McpAccessibilityService : AccessibilityService() {
      *  which must never race the overlay actually being hidden. */
     suspend fun setOverlayHidden(hidden: Boolean) {
         withContext(Dispatchers.Main) {
+            if (hidden) glowView?.cancelPulse()
             overlayViews?.forEach { it.visibility = if (hidden) android.view.View.GONE else android.view.View.VISIBLE }
         }
     }
@@ -308,10 +306,25 @@ class McpAccessibilityService : AccessibilityService() {
                 controlBarUiState = newState
                 if (shouldShowOverlayWindows(newState)) {
                     ensureOverlayWindows(windowManager, controlBarCoordinator)
+                    // The glow view is created once per overlay attach; these two transitions
+                    // (Running<->Paused, and Running->Ended which keeps the windows but blanks
+                    // the edge) happen while it is already attached. Switching to paused or
+                    // hiding the edge cancels any running pulse (plan A12a).
+                    glowView?.apply {
+                        setPaused(newState is ControlBarState.Paused)
+                        setEdgeShown(newState is ControlBarState.Running || newState is ControlBarState.Paused)
+                    }
                 } else {
                     removeOverlayWindows(windowManager)
                 }
             }
+        }
+        // One edge pulse per dispatched step (plan A12a) - fire-and-forget: a pulse dropped while
+        // the view is mid-teardown or paused is invisible either way, exactly what DROP_OLDEST
+        // on the flow itself intends. The view's own guards (paused, animators-disabled) apply.
+        // Runs on the main thread: the pulse animator and the pulse state are main-thread only.
+        serviceScope?.launch(Dispatchers.Main.immediate) {
+            controlBarCoordinator.stepPulses.collect { glowView?.startPulse() }
         }
     }
 
@@ -327,8 +340,7 @@ class McpAccessibilityService : AccessibilityService() {
     ) {
         if (barView != null) return
 
-        val glowOwner = OverlayLifecycleOwner().also { it.onAttach() }
-        val glow = createGlowView(glowOwner)
+        val glow = createGlowView()
         val barOwner = OverlayLifecycleOwner().also { it.onAttach() }
         val bar = createBarView(barOwner, controlBarCoordinator)
         val barParams = barLayoutParams()
@@ -341,14 +353,12 @@ class McpAccessibilityService : AccessibilityService() {
         } catch (e: WindowManager.BadTokenException) {
             Log.w(TAG, "Failed to add control bar overlay windows: ${e.message}")
             if (glowAdded) runCatching { windowManager.removeView(glow) }
-            glowOwner.onDetach()
             barOwner.onDetach()
             return
         }
 
         glowView = glow
         barView = bar
-        glowLifecycleOwner = glowOwner
         barLifecycleOwner = barOwner
         this.barLayoutParams = barParams
         overlayViews = listOf(glow, bar)
@@ -368,11 +378,9 @@ class McpAccessibilityService : AccessibilityService() {
         barView?.let { runCatching { windowManager.removeView(it) } }
         glowView?.let { runCatching { windowManager.removeView(it) } }
         barLifecycleOwner?.onDetach()
-        glowLifecycleOwner?.onDetach()
         barView = null
         glowView = null
         barLifecycleOwner = null
-        glowLifecycleOwner = null
         barLayoutParams = null
         overlayViews = null
     }
@@ -381,28 +389,32 @@ class McpAccessibilityService : AccessibilityService() {
      *  composables. See that function's doc comment for why this indirection exists. */
     private var controlBarUiState by mutableStateOf<ControlBarState>(ControlBarState.Hidden)
 
-    private fun createGlowView(owner: OverlayLifecycleOwner): ComposeView =
-        ComposeView(this).apply {
-            setViewTreeLifecycleOwner(owner)
-            setViewTreeViewModelStoreOwner(owner)
-            setViewTreeSavedStateRegistryOwner(owner)
-            setContent {
-                when (controlBarUiState) {
-                    is ControlBarState.Running -> EdgeGlow(paused = false)
-                    is ControlBarState.Paused -> EdgeGlow(paused = true)
-                    else -> Unit
-                }
-            }
+    private fun createGlowView(): EdgeGlowView =
+        EdgeGlowView(this).apply {
+            setPaused(controlBarUiState is ControlBarState.Paused)
+            setEdgeShown(controlBarUiState is ControlBarState.Running || controlBarUiState is ControlBarState.Paused)
         }
 
+    /** Full-screen: `MATCH_PARENT` against the window manager's display bounds plus
+     *  `FLAG_LAYOUT_IN_SCREEN`/`FLAG_LAYOUT_NO_LIMITS` so the edge reaches the physical display
+     *  edges behind the status/navigation bars, and `LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS` into
+     *  the cutout area (plan A12a) - the geometry reads the real rounded corners from the
+     *  window's own insets. Still never touchable or focusable. */
     private fun glowLayoutParams() =
-        WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            android.graphics.PixelFormat.TRANSLUCENT,
-        )
+        WindowManager
+            .LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                android.graphics.PixelFormat.TRANSLUCENT,
+            ).apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            }
 
     private fun createBarView(
         owner: OverlayLifecycleOwner,

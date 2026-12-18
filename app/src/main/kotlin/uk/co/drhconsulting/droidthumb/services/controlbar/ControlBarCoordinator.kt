@@ -2,7 +2,9 @@ package uk.co.drhconsulting.droidthumb.services.controlbar
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -99,6 +101,17 @@ class ControlBarCoordinator
                 }
             }.stateIn(scope, SharingStarted.Eagerly, ControlBarState.Hidden)
 
+        /** Emitted once per dispatched step at the point [beginStep] sets the caption (decision
+         *  2: every call, caption changed or not) - the accessibility service collects this and
+         *  pulses the edge glow view. `read_screen` ([touchSession]) and `task_done`
+         *  ([taskDone]) never emit. The pause gate lives upstream
+         *  ([uk.co.drhconsulting.droidthumb.services.transport.DeviceTransportClient] holds
+         *  steps while paused), so this is only ever reached un-paused (decision 6).
+         *  `extraBufferCapacity = 1` with `DROP_OLDEST`: a collector momentarily busy still sees
+         *  the latest step's pulse, stale ones are dropped - pulses are fire-and-forget visuals,
+         *  nothing may ever block or queue up on this flow. */
+        val stepPulses = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
         /** Called by [uk.co.drhconsulting.droidthumb.wireprotocol.StepDispatcher] for
          *  every op except `read_screen`/`task_done`, immediately after that early-return. [nowMs]
          *  defaults to the real wall-clock time; production call sites never override it - it
@@ -127,6 +140,7 @@ class ControlBarCoordinator
 
             val caption = stepCaption(op, params) { pkg -> appLabelResolver.labelFor(pkg) }
             sessionShownState.value = ControlBarState.Running(caption, returnTarget)
+            stepPulses.tryEmit(Unit)
             armFallbackEndTimer()
         }
 
