@@ -2,16 +2,12 @@
 
 package uk.co.drhconsulting.droidthumb.ui.components.controlbar
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,22 +44,6 @@ data class ControlBarCallbacks(
     val onBackToApp: () -> Unit,
     val onClose: () -> Unit,
 )
-
-/** Thin, fully pass-through edge glow shown while an AI session is live (plan 71, D-39) - the
- *  caller (McpAccessibilityService) never adds this composable's window with touchable flags, so
- *  it never intercepts touches regardless of what's drawn here. Grey while paused - unmistakable
- *  at a glance, not just a dimmer version of the running color (founder phone-test feedback round
- *  2: "I couldn't tell whether Pause worked"). */
-@Composable
-fun EdgeGlow(paused: Boolean) {
-    val color = if (paused) PausedGrey else Accent
-    Box(
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .border(BorderStroke(3.dp, color.copy(alpha = 0.55f))),
-    )
-}
 
 /** Dispatches to the right composable for [state] — `Hidden` renders nothing (the caller is
  *  expected to not even add this view's window while Hidden, but rendering nothing here too is a
