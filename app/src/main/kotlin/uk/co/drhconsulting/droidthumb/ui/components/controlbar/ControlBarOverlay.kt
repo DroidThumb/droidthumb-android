@@ -47,6 +47,7 @@ import uk.co.drhconsulting.droidthumb.services.controlbar.CapsuleGeometry.MARK_W
 import uk.co.drhconsulting.droidthumb.services.controlbar.CapsuleGeometry.ROW_GAP_DP
 import uk.co.drhconsulting.droidthumb.services.controlbar.ControlBarState
 import uk.co.drhconsulting.droidthumb.services.controlbar.StatusSlot
+import uk.co.drhconsulting.droidthumb.services.controlbar.statusSlotFor
 
 private val ControlsBackground = Color(0xFF000000)
 private val PanelButtonBackground = Color(0xFF1F1F24)
@@ -96,17 +97,17 @@ fun ControlBarOverlay(
 
         is ControlBarState.Running -> {
             if (form == ControlBarForm.Capsule) {
-                Capsule(cameraGapWidthDp, callbacks)
+                Capsule(cameraGapWidthDp, slot = statusSlotFor(state), callbacks)
             } else {
-                Panel(slot = StatusSlot.Dot, paused = false, caption = state.caption, callbacks)
+                Panel(slot = statusSlotFor(state), paused = false, caption = state.caption, callbacks)
             }
         }
 
         is ControlBarState.Paused -> {
             if (form == ControlBarForm.Capsule) {
-                Capsule(cameraGapWidthDp, callbacks)
+                Capsule(cameraGapWidthDp, slot = statusSlotFor(state), callbacks)
             } else {
-                Panel(slot = StatusSlot.Bars, paused = true, caption = null, callbacks)
+                Panel(slot = statusSlotFor(state), paused = true, caption = null, callbacks)
             }
         }
 
@@ -122,6 +123,7 @@ fun ControlBarOverlay(
 @Composable
 private fun Capsule(
     cameraGapWidthDp: Float,
+    slot: StatusSlot?,
     callbacks: ControlBarCallbacks,
 ) {
     Row(
@@ -137,7 +139,7 @@ private fun Capsule(
         horizontalArrangement = Arrangement.spacedBy(ROW_GAP_DP.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        StatusSlotView(StatusSlot.Dot)
+        StatusSlotView(slot)
         Spacer(Modifier.width(cameraGapWidthDp.dp))
         MarkIcon()
     }

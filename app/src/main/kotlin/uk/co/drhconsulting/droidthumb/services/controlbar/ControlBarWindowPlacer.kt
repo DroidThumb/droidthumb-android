@@ -12,12 +12,12 @@ import androidx.compose.runtime.setValue
 /** Owns the A12c controls window's placement: the captured insets (top cutout rect in screen
  *  coordinates, status bar top inset, camera-gap width as Compose state for the capsule's
  *  composable), the [CapsuleGeometry] calls that turn them into a window placement for the
- *  current form, the window params those produce, and the insets listener that keeps everything
- *  recomputed on rotation and insets change.
+ *  current form, the window params those produce, and the [updateFromInsets] entry point that
+ *  keeps everything recomputed on rotation and insets change.
  *
  *  Extracted from [uk.co.drhconsulting.droidthumb.services.accessibility.McpAccessibilityService]
  *  purely to keep that class under detekt's LargeClass threshold - it holds no state of its own
- *  beyond the captured insets and no behaviour beyond sizing/positioning the single window. All
+ *  captured insets and no behaviour beyond sizing/positioning the single window. All
  *  methods must run on the main thread (they touch views). */
 class ControlBarWindowPlacer(
     private val context: Context,
@@ -101,31 +101,27 @@ class ControlBarWindowPlacer(
         runCatching { windowManager.updateViewLayout(view, params) }
     }
 
-    /** The window's own insets listener (A12c): captures the top cutout's bounding rect
-     *  (translated into screen coordinates using the view's on-screen origin) and the status
-     *  bar's top inset, then reapplies the window's placement. Attach with
-     *  `View.setOnApplyWindowInsetsListener`. */
-    fun insetsListener(): (View, WindowInsets) -> WindowInsets =
-        { view, insets ->
-            val topRect = insets.displayCutout?.boundingRectTop
-            cutoutRect =
-                if (topRect != null && topRect.width() > 0) {
-                    val location = IntArray(2)
-                    view.getLocationOnScreen(location)
-                    Rect(
-                        topRect.left + location[0],
-                        topRect.top + location[1],
-                        topRect.right + location[0],
-                        topRect.bottom + location[1],
-                    )
-                } else {
-                    null
-                }
-            statusBarTopInsetPx = insets.getInsets(WindowInsets.Type.statusBars()).top
-            val density = context.resources.displayMetrics.density
-            cameraGapWidthDp = CapsuleGeometry.cameraGapDp(cutoutRect?.width(), density)
-            insets
-        }
+    /** Updates the captured insets from the full-screen edge window's dispatch. `WindowInsets
+     *  .getDisplayCutout()` is only reported to a window that overlaps the cutout, so the
+     *  controls window's own insets are useless for a capsule first placed at the screen centre -
+     *  the edge window always covers the whole display from (0,0), so its top cutout rect IS in
+     *  screen coordinates already (no view translation). @return whether any of the three
+     *  captured values changed (used to decide whether to reapply the window form). */
+    fun updateFromInsets(insets: WindowInsets): Boolean {
+        val topRect = insets.displayCutout?.boundingRectTop
+        val newCutoutRect = topRect?.takeIf { it.width() > 0 }
+        val newStatusBarTopInsetPx = insets.getInsets(WindowInsets.Type.statusBars()).top
+        val density = context.resources.displayMetrics.density
+        val newCameraGapWidthDp = CapsuleGeometry.cameraGapDp(newCutoutRect?.width(), density)
+        val changed =
+            newCutoutRect != cutoutRect ||
+                newStatusBarTopInsetPx != statusBarTopInsetPx ||
+                newCameraGapWidthDp != cameraGapWidthDp
+        cutoutRect = newCutoutRect
+        statusBarTopInsetPx = newStatusBarTopInsetPx
+        cameraGapWidthDp = newCameraGapWidthDp
+        return changed
+    }
 
     /** Forgets the captured insets (the windows were removed; the next attach starts fresh). */
     fun reset() {
@@ -137,7 +133,7 @@ class ControlBarWindowPlacer(
     private fun statusBarTopPx(): Int = statusBarTopInsetPx.takeIf { it >= 0 } ?: fallbackStatusBarHeightPx()
 
     /** Classic cross-OEM resource lookup for the status bar's height, with a safe fallback if a
-     *  ROM doesn't define it - used only until the window's own insets arrive. Expressed in dp
+     *  ROM doesn't define it - used only until the edge window's insets dispatch arrives. Expressed in dp
      *  (Android's own status bar height is a near-constant physical size across densities when
      *  expressed this way), converted via the display density. */
     private fun fallbackStatusBarHeightPx(): Int {

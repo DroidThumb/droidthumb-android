@@ -412,7 +412,15 @@ class McpAccessibilityService : AccessibilityService() {
         barLifecycleOwner = barOwner
         this.barLayoutParams = barParams
         overlayViews = listOf(glow, bar)
-        bar.setOnApplyWindowInsetsListener(windowPlacer.insetsListener())
+        // The cutout is read from the full-screen edge window's insets (which always cover the
+        // whole display from (0,0)), not the controls window's own - see
+        // ControlBarWindowPlacer.updateFromInsets. Reapply the form when they change, and once
+        // right after both windows are added so a placement computed from fallbacks is corrected
+        // as soon as the first real insets arrive.
+        glow.onInsetsChanged = { insets ->
+            if (windowPlacer.updateFromInsets(insets)) applyOverlayWindowForm()
+        }
+        applyOverlayWindowForm()
     }
 
     /** Removes the glow/bar windows if present. Mirrors [ensureOverlayWindows]'s own defensive
