@@ -49,6 +49,11 @@ class EdgeGlowView(
 
     private var bandPath: Path? = null
 
+    /** Callback fired on every insets dispatch this window receives. Because this window covers
+     *  the whole display from (0,0), its insets always reflect the full screen - the controls
+     *  window's own insets cannot (see ControlBarWindowPlacer.updateFromInsets). */
+    var onInsetsChanged: ((WindowInsets) -> Unit)? = null
+
     private val pulse =
         EdgePulse(
             onScale = { scale ->
@@ -60,6 +65,7 @@ class EdgeGlowView(
     init {
         setOnApplyWindowInsetsListener { _, insets ->
             onInsetsChanged(insets)
+            onInsetsChanged?.invoke(insets)
             insets
         }
     }

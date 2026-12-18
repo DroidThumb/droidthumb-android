@@ -48,9 +48,14 @@ import uk.co.drhconsulting.droidthumb.BuildConfig
 import uk.co.drhconsulting.droidthumb.data.repository.SettingsRepository
 import uk.co.drhconsulting.droidthumb.services.controlbar.ControlBarCoordinator
 import uk.co.drhconsulting.droidthumb.services.controlbar.ControlBarState
+import uk.co.drhconsulting.droidthumb.services.controlbar.ControlBarWindowPlacer
 import uk.co.drhconsulting.droidthumb.services.controlbar.OverlayLifecycleOwner
+import uk.co.drhconsulting.droidthumb.services.controlbar.PanelCollapseController
+import uk.co.drhconsulting.droidthumb.services.controlbar.panelOpenAfterTransition
+import uk.co.drhconsulting.droidthumb.services.controlbar.shouldArmPanelCollapseTimer
 import uk.co.drhconsulting.droidthumb.services.power.KeepAwakeController
 import uk.co.drhconsulting.droidthumb.ui.components.controlbar.ControlBarCallbacks
+import uk.co.drhconsulting.droidthumb.ui.components.controlbar.ControlBarForm
 import uk.co.drhconsulting.droidthumb.ui.components.controlbar.ControlBarOverlay
 import uk.co.drhconsulting.droidthumb.ui.components.controlbar.EdgeGlowView
 import java.util.concurrent.Executor
@@ -104,6 +109,20 @@ class McpAccessibilityService : AccessibilityService() {
 
     @Volatile
     private var barLayoutParams: WindowManager.LayoutParams? = null
+
+    /** Owns the controls window's placement maths and captured insets (A12c) - see
+     *  [ControlBarWindowPlacer]. Created lazily (it only needs the context); reset whenever the
+     *  overlay windows are removed. */
+    private val windowPlacer: ControlBarWindowPlacer by lazy { ControlBarWindowPlacer(this) }
+
+    /** Whether the controls window currently shows the open panel rather than the collapsed
+     *  capsule - A12c presentation state, deliberately NOT part of [ControlBarState] (plan review
+     *  decision 4). Ended forces it open (the Done panel); a new session starts collapsed. */
+    private var capsulePanelOpen by mutableStateOf(false)
+
+    /** The open panel's 4 s auto-collapse timer; created in [setupControlBarOverlay] once the
+     *  service scope exists, null before that (and all its users no-op on null). */
+    private var panelCollapseController: PanelCollapseController? = null
 
     /** The 1x1 keep-screen-on window (A10), present only while [KeepAwakeController] wants the
      *  screen held on; see [setKeepAwakeWindow]. */
@@ -294,16 +313,34 @@ class McpAccessibilityService : AccessibilityService() {
      *  Hidden -> Ended) recomposed and displayed correctly; shrinking back to empty did not -
      *  consistent with the WindowManager window's last-submitted buffer simply never being asked to
      *  redraw once its measured content shrank to nothing. Removing the window outright on Hidden
-     *  makes that failure mode impossible: there is no buffer left to go stale. The bar is fixed at
-     *  the top of the screen, below the status bar - no collapse, drag or record button (removed in
-     *  round 2 per founder phone-test feedback: "simplify for now", visual design is a later pass).
+     *  makes that failure mode impossible: there is no buffer left to go stale. Since A12c the
+     *  window shows a collapsed capsule by default and opens into a panel on tap (see
+     *  [ControlBarWindowPlacer] and [CapsuleGeometry]); the drag and record button stay gone
+     *  (removed in round 2 per founder phone-test feedback: "simplify for now").
      */
     private fun setupControlBarOverlay(controlBarCoordinator: ControlBarCoordinator) {
         val windowManager = getSystemService(WindowManager::class.java) ?: return
+        val scope = serviceScope ?: return
+        val collapseController =
+            PanelCollapseController(
+                scope = scope,
+                collapseAfterMs = PANEL_AUTO_COLLAPSE_MS,
+            ) {
+                capsulePanelOpen = false
+                applyOverlayWindowForm()
+            }
+        panelCollapseController = collapseController
 
         serviceScope?.launch {
+            var previousState: ControlBarState = ControlBarState.Hidden
             controlBarCoordinator.state.collect { newState ->
+                val wasOpen = capsulePanelOpen
                 controlBarUiState = newState
+                // Presentation transition (plan review decision 4): Ended forces the panel open
+                // (Done), a new session starts collapsed, Hidden closes it, and a Running<->Paused
+                // change while open keeps it open WITHOUT restarting the 4 s timer.
+                val open = panelOpenAfterTransition(wasOpen, previousState, newState)
+                if (open != wasOpen) capsulePanelOpen = open
                 if (shouldShowOverlayWindows(newState)) {
                     ensureOverlayWindows(windowManager, controlBarCoordinator)
                     // The glow view is created once per overlay attach; these two transitions
@@ -314,9 +351,22 @@ class McpAccessibilityService : AccessibilityService() {
                         setPaused(newState is ControlBarState.Paused)
                         setEdgeShown(newState is ControlBarState.Running || newState is ControlBarState.Paused)
                     }
+                    // The form may have changed with this emission (capsule <-> panel, or the
+                    // Done panel's width); resize/reposition the single window if so.
+                    applyOverlayWindowForm()
                 } else {
+                    collapseController.disarm()
                     removeOverlayWindows(windowManager)
                 }
+                when {
+                    newState is ControlBarState.Ended -> collapseController.disarm()
+
+                    // Arm only on a closed->open presentation transition: a state change while
+                    // the panel is already open (caption update, pause toggle) must not restart
+                    // the timer (plan review decision 4).
+                    open && !wasOpen -> collapseController.arm()
+                }
+                previousState = newState
             }
         }
         // One edge pulse per dispatched step (plan A12a) - fire-and-forget: a pulse dropped while
@@ -343,7 +393,7 @@ class McpAccessibilityService : AccessibilityService() {
         val glow = createGlowView()
         val barOwner = OverlayLifecycleOwner().also { it.onAttach() }
         val bar = createBarView(barOwner, controlBarCoordinator)
-        val barParams = barLayoutParams()
+        val barParams = overlayWindowLayoutParams()
 
         var glowAdded = false
         try {
@@ -362,6 +412,15 @@ class McpAccessibilityService : AccessibilityService() {
         barLifecycleOwner = barOwner
         this.barLayoutParams = barParams
         overlayViews = listOf(glow, bar)
+        // The cutout is read from the full-screen edge window's insets (which always cover the
+        // whole display from (0,0)), not the controls window's own - see
+        // ControlBarWindowPlacer.updateFromInsets. Reapply the form when they change, and once
+        // right after both windows are added so a placement computed from fallbacks is corrected
+        // as soon as the first real insets arrive.
+        glow.onInsetsChanged = { insets ->
+            if (windowPlacer.updateFromInsets(insets)) applyOverlayWindowForm()
+        }
+        applyOverlayWindowForm()
     }
 
     /** Removes the glow/bar windows if present. Mirrors [ensureOverlayWindows]'s own defensive
@@ -383,6 +442,7 @@ class McpAccessibilityService : AccessibilityService() {
         barLifecycleOwner = null
         barLayoutParams = null
         overlayViews = null
+        windowPlacer.reset()
     }
 
     /** Written only from the [setupControlBarOverlay] collector; read by both overlay views'
@@ -426,7 +486,12 @@ class McpAccessibilityService : AccessibilityService() {
             setViewTreeSavedStateRegistryOwner(owner)
             setContent {
                 val state = controlBarUiState
-                ControlBarOverlay(state = state, callbacks = barCallbacks(controlBarCoordinator, state))
+                ControlBarOverlay(
+                    state = state,
+                    form = if (capsulePanelOpen) ControlBarForm.Panel else ControlBarForm.Capsule,
+                    cameraGapWidthDp = windowPlacer.cameraGapWidthDp,
+                    callbacks = barCallbacks(controlBarCoordinator, state),
+                )
             }
         }
 
@@ -434,9 +499,16 @@ class McpAccessibilityService : AccessibilityService() {
         controlBarCoordinator: ControlBarCoordinator,
         state: ControlBarState,
     ) = ControlBarCallbacks(
-        onStop = controlBarCoordinator::stop,
+        onStop = {
+            controlBarCoordinator.stop()
+            // A press restarts the 4 s panel timer; Stop ends the session, so the state
+            // collector's Ended branch disarms it right after - the press still counts as the
+            // last interaction for a panel that somehow stays open.
+            panelCollapseController?.arm()
+        },
         onPauseOrResume = {
             if (state is ControlBarState.Paused) controlBarCoordinator.resume() else controlBarCoordinator.pause()
+            panelCollapseController?.arm()
         },
         onBackToApp = {
             backToForegroundApp(state)
@@ -444,48 +516,33 @@ class McpAccessibilityService : AccessibilityService() {
             // 71's own decision); Paused no longer offers "Back to" at all (round 2 simplification).
             if (state is ControlBarState.Ended) controlBarCoordinator.close()
         },
-        onClose = controlBarCoordinator::close,
+        onDismiss = controlBarCoordinator::close,
+        onOpenPanel = {
+            capsulePanelOpen = true
+            applyOverlayWindowForm()
+            if (shouldArmPanelCollapseTimer(state, panelOpen = true)) panelCollapseController?.arm()
+        },
+        onCollapsePanel = {
+            capsulePanelOpen = false
+            applyOverlayWindowForm()
+            panelCollapseController?.disarm()
+        },
     )
 
-    /** A small, explicit, density-aware pixel width - deliberately NEITHER `WRAP_CONTENT` NOR
-     *  `MATCH_PARENT`. Found live (redroid, round 2): a `WRAP_CONTENT` window hosting this Compose
-     *  content measured wider than the screen for a long "Back to <app>" label, running the text
-     *  off the right edge with no way to see or tap it. Switching to `MATCH_PARENT` "fixed" that
-     *  clipping but turned the ENTIRE top strip of the screen into an invisible touch-dead-zone:
-     *  Android routes a whole touch gesture to the topmost non-`FLAG_NOT_TOUCHABLE` window under
-     *  the down-point regardless of what's actually drawn there, so empty margin pixels at the
-     *  very top of the screen silently swallowed taps meant for real app/system UI underneath
-     *  (e.g. pulling down the notification shade) - found in code review, round 2, not caught by
-     *  manual testing since it has no visible symptom. A small explicit pixel width, capped to the
-     *  screen's own width as a safety net, keeps the window's real (and therefore touchable)
-     *  footprint tight around the visible pill - what `WRAP_CONTENT` was meant to do, without its
-     *  measurement ambiguity - while `ControlBarOverlay`'s "Back to <app>" label now also
-     *  truncates with an ellipsis instead of relying on window size alone to avoid clipping. */
-    private fun barLayoutParams(): WindowManager.LayoutParams {
-        val widthPx = minOf(dpToPx(BAR_MAX_WIDTH_DP), resources.displayMetrics.widthPixels)
-        return WindowManager
-            .LayoutParams(
-                widthPx,
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                android.graphics.PixelFormat.TRANSLUCENT,
-            ).apply {
-                gravity = android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
-                y = statusBarHeightPx() + dpToPx(TOP_BAR_CLEARANCE_DP)
-            }
-    }
+    /** The controls window's params, computed by [ControlBarWindowPlacer] for the current form
+     *  (A12c) - see that class for the width policy and its round-2 history. */
+    private fun overlayWindowLayoutParams(): WindowManager.LayoutParams = windowPlacer.layoutParams(capsulePanelOpen)
 
-    private fun dpToPx(dp: Int): Int = (dp * resources.displayMetrics.density).toInt()
-
-    /** Classic cross-OEM resource lookup for the status bar's height, with a safe fallback if a
-     *  ROM doesn't define it (this overlay window isn't a normal app window, so it isn't
-     *  automatically inset-aware the way an Activity's decor view is). Good enough for "below the
-     *  status bar" as a fixed position - a later visual-design pass can replace this with a
-     *  real `WindowInsets` listener if a specific OEM proves this wrong. */
-    private fun statusBarHeightPx(): Int {
-        val id = resources.getIdentifier("status_bar_height", "dimen", "android")
-        return if (id > 0) resources.getDimensionPixelSize(id) else dpToPx(FALLBACK_STATUS_BAR_HEIGHT_DP)
+    /** Resizes/repositions the already-added controls window for the current form and insets -
+     *  called on every capsule<->panel switch and every insets change; a no-op when the
+     *  placement is unchanged (which also keeps the insets listener from looping). */
+    private fun applyOverlayWindowForm() {
+        val view = barView
+        val params = barLayoutParams
+        val windowManager = getSystemService(WindowManager::class.java)
+        if (view != null && params != null && windowManager != null) {
+            windowPlacer.applyForm(windowManager, view, params, capsulePanelOpen)
+        }
     }
 
     @Suppress("ReturnCount")
@@ -902,27 +959,13 @@ class McpAccessibilityService : AccessibilityService() {
          */
         private const val CACHE_INVALIDATION_DEBOUNCE_MS = 250L
 
-        /** Fixed position of the floating control bar (plan 71, D-39, round 2): top-center, this
-         *  much clearance below the status bar. Density-aware (dp, converted via [dpToPx]) -
-         *  found in code review, round 2, that the round-2 original (`24` raw pixels) wasn't. */
-        private const val TOP_BAR_CLEARANCE_DP = 8
-
         /** Minimum time [hideBarFor] waits after hiding the bar before running the tap, so the
          *  hidden frame is actually presented before the gesture dispatch (A11). */
         private const val BAR_HIDE_SETTLE_MS = 50L
 
-        /** Used only if a ROM doesn't define the `status_bar_height` resource at all - a
-         *  conservative, not device-accurate approximation. Expressed in dp (Android's own status
-         *  bar height is a near-constant physical size across densities when expressed this way),
-         *  converted via [dpToPx] - found in code review, round 2, that the round-2 original
-         *  (`100` raw pixels, justified by a comment computing to ~63px at 420dpi) was neither
-         *  density-aware nor consistent with its own justification. */
-        private const val FALLBACK_STATUS_BAR_HEIGHT_DP = 24
-
-        /** Caps the bar window's own width (see [barLayoutParams]) - wide enough for a real
-         *  "Back to <app name>" label without the window spanning (and touch-blocking, see
-         *  [barLayoutParams]'s own doc comment) the full screen width. */
-        private const val BAR_MAX_WIDTH_DP = 360
+        /** How long the open panel stays up before collapsing back to the capsule (A12c),
+         *  measured from when it opened or from the last button press, whichever is later. */
+        internal const val PANEL_AUTO_COLLAPSE_MS = 4_000L
 
         /**
          * Singleton instance of the accessibility service.
