@@ -322,7 +322,8 @@ class McpAccessibilityService : AccessibilityService() {
         // One edge pulse per dispatched step (plan A12a) - fire-and-forget: a pulse dropped while
         // the view is mid-teardown or paused is invisible either way, exactly what DROP_OLDEST
         // on the flow itself intends. The view's own guards (paused, animators-disabled) apply.
-        serviceScope?.launch {
+        // Runs on the main thread: the pulse animator and the pulse state are main-thread only.
+        serviceScope?.launch(Dispatchers.Main.immediate) {
             controlBarCoordinator.stepPulses.collect { glowView?.startPulse() }
         }
     }

@@ -13,7 +13,9 @@ import android.view.animation.PathInterpolator
  *  on every start, and if it reports false nothing happens at all (dots stay at scale 1.0).
  *
  *  The actual animation mechanism is injected ([play]) so tests can drive pulse logic on the JVM
- *  without `ValueAnimator`'s real handler loop; [defaultPlay] is the production implementation. */
+ *  without `ValueAnimator`'s real handler loop; [defaultPlay] is the production implementation.
+ *
+ *  Main thread only: call start, cancel and set paused from the main thread. */
 class EdgePulse(
     private val onScale: (Float) -> Unit,
     private val animatorsEnabled: () -> Boolean = { ValueAnimator.areAnimatorsEnabled() },
