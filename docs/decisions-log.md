@@ -50,3 +50,9 @@ two Choreographer frames plus a 50 ms settle) instead of toggling touchability, 
 touchable flag change wasn't applied before the gesture landed (15 Dec, OnePlus). Fresh
 `read_screen` output reports the bar's on-screen rectangle on a `droidthumb_bar:` line so the AI
 knows where the bar sits.
+
+## Releases carry one asset, `droidthumb.apk` — 19 Dec 2026
+
+Releases carry one asset, `droidthumb.apk`, signed with the release key (signer SHA-1 checked in
+`release.yml`); no debug APK on tagged releases, since it points at staging. v0.1.0 is the first
+DroidThumb release (DroidThumb/hq roadmap D3).
