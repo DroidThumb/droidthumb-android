@@ -140,7 +140,7 @@ jobs:
             exit 1
           fi
           apksigner="$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)"
-          actual="$("$apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-1 digest: //p' | tr 'a-f' 'A-F')"
+          actual="$("$apksigner" verify --print-certs "$apk" | grep -v '^Source Stamp' | sed -n 's/^.*Signer.*certificate SHA-1 digest: //p' | tr 'a-f' 'A-F' | sort -u)"
           if [ "$actual" != "$EXPECTED_SHA1" ]; then
             echo "::error::Release APK signer SHA-1 is '$actual', expected '$EXPECTED_SHA1'"
             exit 1
