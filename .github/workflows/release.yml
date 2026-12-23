@@ -122,41 +122,39 @@ jobs:
             echo "keyPassword=$RELEASE_KEY_PASSWORD"
           } > "$GITHUB_WORKSPACE/keystore.properties"
 
-      # ── 7. Build APKs with version name from tag (versionCode derived by Gradle from git) ──
-      - name: Build APKs
+      # ── 7. Build the release APK with the version name from the tag (versionCode derived by Gradle from git) ──
+      - name: Build release APK
         env:
           VERSION_NAME: ${{ steps.parse-tag.outputs.version }}
-        run: ./gradlew assembleDebug assembleRelease -PVERSION_NAME="$VERSION_NAME"
+        run: ./gradlew assembleRelease -PVERSION_NAME="$VERSION_NAME"
 
-      # ── 8. Rename APKs with proper names ──
-      - name: Rename APKs
+      # ── 8. Check the APK is signed with the DroidThumb release key, then give it its fixed name ──
+      #      The website links releases/latest/download/droidthumb.apk, so the name never changes.
+      - name: Verify signature and name the APK
         env:
-          TAG: ${{ steps.parse-tag.outputs.tag }}
+          EXPECTED_SHA1: E5599C90870247DFF23A849486D3276FA06D2DC4
         run: |
-          mkdir -p release-assets
-
-          debug_apk="app/build/outputs/apk/debug/app-debug.apk"
-          if [ ! -f "$debug_apk" ]; then
-            echo "::error::Debug APK not found at $debug_apk"
+          apk="app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$apk" ]; then
+            echo "::error::Signed release APK not found at $apk; an unsigned build is never published"
             exit 1
           fi
-          cp "$debug_apk" \
-            "release-assets/droidthumb-${TAG}-debug.apk"
-
-          # Release APK may be signed or unsigned depending on keystore config
-          if [ -f "app/build/outputs/apk/release/app-release.apk" ]; then
-            cp "app/build/outputs/apk/release/app-release.apk" \
-              "release-assets/droidthumb-${TAG}-release.apk"
-          else
-            cp "app/build/outputs/apk/release/app-release-unsigned.apk" \
-              "release-assets/droidthumb-${TAG}-release.apk"
+          apksigner="$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)"
+          actual="$("$apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-1 digest: //p' | tr 'a-f' 'A-F')"
+          if [ "$actual" != "$EXPECTED_SHA1" ]; then
+            echo "::error::Release APK signer SHA-1 is '$actual', expected '$EXPECTED_SHA1'"
+            exit 1
           fi
-
-          echo "### Release Assets" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
-          ls -lh release-assets/ >> "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p release-assets
+          cp "$apk" release-assets/droidthumb.apk
+          {
+            echo "### Release asset"
+            echo ""
+            echo '```'
+            ls -lh release-assets/
+            echo '```'
+            echo "Signer SHA-1: $actual"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # ── 9. Create draft release with APK attachments ──
       #      Notes are left to GitHub's native --generate-notes; the draft body
