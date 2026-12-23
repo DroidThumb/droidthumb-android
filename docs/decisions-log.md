@@ -56,3 +56,9 @@ knows where the bar sits.
 Releases carry one asset, `droidthumb.apk`, signed with the release key (signer SHA-1 checked in
 `release.yml`); no debug APK on tagged releases, since it points at staging. v0.1.0 is the first
 DroidThumb release (DroidThumb/hq roadmap D3).
+
+## Release signer check reads both apksigner formats — 23 Dec 2026
+
+The release signer check in `release.yml` reads both apksigner formats (`Signer #1 certificate …`
+and build tools 37's `V2 Signer: certificate …`), ignores a source stamp, and still fails if there
+is no signer, a different key, or more than one key.
