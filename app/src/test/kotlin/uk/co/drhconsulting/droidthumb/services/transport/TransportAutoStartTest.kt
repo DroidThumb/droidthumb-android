@@ -9,6 +9,8 @@ import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
@@ -87,5 +89,27 @@ class TransportAutoStartTest {
             autoStart.maybeStart(context)
 
             coVerify { settingsRepository.updateTransportEnabled(true) }
+        }
+
+    @Test
+    fun `canStart allows a system restart when accessible and not paused`() =
+        runTest {
+            stubAccessibility(true)
+            coEvery { settingsRepository.getPauseState() } returns PauseState()
+
+            assertTrue(autoStart.canStart(context))
+        }
+
+    @Test
+    fun `canStart refuses a system restart while paused or without accessibility`() =
+        runTest {
+            stubAccessibility(true)
+            coEvery { settingsRepository.getPauseState() } returns
+                PauseState(isPaused = true, resumeAtEpochMs = null)
+            assertFalse(autoStart.canStart(context))
+
+            stubAccessibility(false)
+            coEvery { settingsRepository.getPauseState() } returns PauseState()
+            assertFalse(autoStart.canStart(context))
         }
 }

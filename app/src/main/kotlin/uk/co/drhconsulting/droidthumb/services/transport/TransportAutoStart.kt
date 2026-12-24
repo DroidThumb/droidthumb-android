@@ -38,14 +38,21 @@ class TransportAutoStart
     constructor(
         private val settingsRepository: SettingsRepository,
     ) {
-        suspend fun maybeStart(context: Context) {
+        /** Whether the transport is currently allowed to run: accessibility is enabled and the owner
+         *  hasn't paused. Also asked by [TransportService] itself when Android restarts it. */
+        suspend fun canStart(context: Context): Boolean {
             val accessibilityEnabled =
                 PermissionUtils.isAccessibilityServiceEnabled(context, McpAccessibilityService::class.java)
             val paused = settingsRepository.getPauseState().isEffectivePause(System.currentTimeMillis())
             if (!accessibilityEnabled || paused) {
                 Logger.i(TAG, "Not auto-starting: accessibility=$accessibilityEnabled paused=$paused")
-                return
+                return false
             }
+            return true
+        }
+
+        suspend fun maybeStart(context: Context) {
+            if (!canStart(context)) return
             settingsRepository.updateTransportEnabled(true)
             val intent =
                 Intent(context, TransportService::class.java).apply { action = TransportService.ACTION_START }
