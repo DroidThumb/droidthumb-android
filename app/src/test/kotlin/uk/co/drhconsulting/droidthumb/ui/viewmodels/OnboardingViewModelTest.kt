@@ -7,6 +7,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -19,6 +20,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import uk.co.drhconsulting.droidthumb.data.repository.SettingsRepository
 import uk.co.drhconsulting.droidthumb.services.accessibility.McpAccessibilityService
 import uk.co.drhconsulting.droidthumb.services.power.BatteryOptimizationManager
 import uk.co.drhconsulting.droidthumb.services.transport.TransportAutoStart
@@ -30,6 +32,7 @@ class OnboardingViewModelTest {
     private val testDispatcher = StandardTestDispatcher()
     private val batteryOptimizationManager = mockk<BatteryOptimizationManager>()
     private val transportAutoStart = mockk<TransportAutoStart>(relaxed = true)
+    private val settingsRepository = mockk<SettingsRepository>(relaxed = true)
     private val context = mockk<Context>(relaxed = true)
     private lateinit var viewModel: OnboardingViewModel
 
@@ -38,7 +41,8 @@ class OnboardingViewModelTest {
         Dispatchers.setMain(testDispatcher)
         mockkObject(PermissionUtils)
         coEvery { transportAutoStart.maybeStart(context) } returns Unit
-        viewModel = OnboardingViewModel(batteryOptimizationManager, transportAutoStart)
+        stubStoredAccount(null)
+        viewModel = OnboardingViewModel(batteryOptimizationManager, transportAutoStart, settingsRepository)
     }
 
     @AfterEach
@@ -53,12 +57,17 @@ class OnboardingViewModelTest {
         } returns enabled
     }
 
+    private fun stubStoredAccount(accountId: String?) {
+        coEvery { settingsRepository.getAccountId() } returns accountId
+    }
+
     @Test
     fun `shows accessibility first while it's off`() {
         stubAccessibility(false)
         every { batteryOptimizationManager.isIgnoringBatteryOptimizations() } returns false
 
-        viewModel.refresh(context, accountId = null)
+        viewModel.refresh(context)
+        testDispatcher.scheduler.advanceUntilIdle()
 
         assertEquals(OnboardingStep.ACCESSIBILITY, viewModel.step.value)
     }
@@ -69,7 +78,7 @@ class OnboardingViewModelTest {
             stubAccessibility(false)
             every { batteryOptimizationManager.isIgnoringBatteryOptimizations() } returns false
 
-            viewModel.refresh(context, accountId = null)
+            viewModel.refresh(context)
             advanceUntilIdle()
 
             coVerify(exactly = 0) { transportAutoStart.maybeStart(context) }
@@ -80,7 +89,8 @@ class OnboardingViewModelTest {
         stubAccessibility(true)
         every { batteryOptimizationManager.isIgnoringBatteryOptimizations() } returns false
 
-        viewModel.refresh(context, accountId = null)
+        viewModel.refresh(context)
+        testDispatcher.scheduler.advanceUntilIdle()
 
         assertEquals(OnboardingStep.BATTERY, viewModel.step.value)
     }
@@ -91,7 +101,7 @@ class OnboardingViewModelTest {
             stubAccessibility(true)
             every { batteryOptimizationManager.isIgnoringBatteryOptimizations() } returns false
 
-            viewModel.refresh(context, accountId = null)
+            viewModel.refresh(context)
             advanceUntilIdle()
 
             // The transport connects on device identity, not the account - sign_in is sent
@@ -106,7 +116,8 @@ class OnboardingViewModelTest {
         stubAccessibility(true)
         every { batteryOptimizationManager.isIgnoringBatteryOptimizations() } returns true
 
-        viewModel.refresh(context, accountId = null)
+        viewModel.refresh(context)
+        testDispatcher.scheduler.advanceUntilIdle()
 
         assertEquals(OnboardingStep.GOOGLE_SIGN_IN, viewModel.step.value)
     }
@@ -117,9 +128,27 @@ class OnboardingViewModelTest {
             stubAccessibility(true)
             every { batteryOptimizationManager.isIgnoringBatteryOptimizations() } returns true
 
-            viewModel.refresh(context, accountId = "acc_1")
+            stubStoredAccount("acc_1")
+            viewModel.refresh(context)
             advanceUntilIdle()
 
+            assertEquals(OnboardingStep.DONE, viewModel.step.value)
+        }
+
+    @Test
+    fun `a signed-in device never sees the sign-in step while the stored account is still loading`() =
+        runTest(testDispatcher) {
+            stubAccessibility(true)
+            every { batteryOptimizationManager.isIgnoringBatteryOptimizations() } returns true
+            val storedAccount = CompletableDeferred<String?>()
+            coEvery { settingsRepository.getAccountId() } coAnswers { storedAccount.await() }
+
+            viewModel.refresh(context)
+            advanceUntilIdle()
+            assertEquals(OnboardingStep.LOADING, viewModel.step.value)
+
+            storedAccount.complete("acc_1")
+            advanceUntilIdle()
             assertEquals(OnboardingStep.DONE, viewModel.step.value)
         }
 
@@ -132,7 +161,7 @@ class OnboardingViewModelTest {
             viewModel.skipSignIn()
             assertEquals(OnboardingStep.DONE, viewModel.step.value)
 
-            viewModel.refresh(context, accountId = null)
+            viewModel.refresh(context)
             advanceUntilIdle()
             assertEquals(OnboardingStep.DONE, viewModel.step.value)
         }
@@ -150,16 +179,17 @@ class OnboardingViewModelTest {
             stubAccessibility(true)
             every { batteryOptimizationManager.isIgnoringBatteryOptimizations() } returns false
 
-            viewModel.refresh(context, accountId = null)
+            viewModel.refresh(context)
+            advanceUntilIdle()
             assertEquals(OnboardingStep.BATTERY, viewModel.step.value)
 
-            viewModel.skipBattery(context, accountId = null)
+            viewModel.skipBattery(context)
             advanceUntilIdle()
             assertEquals(OnboardingStep.GOOGLE_SIGN_IN, viewModel.step.value)
 
             // Still not re-ignored (the owner chose not to, didn't actually grant it) - must not
             // bounce back to BATTERY on the next refresh this same session.
-            viewModel.refresh(context, accountId = null)
+            viewModel.refresh(context)
             advanceUntilIdle()
             assertEquals(OnboardingStep.GOOGLE_SIGN_IN, viewModel.step.value)
         }
@@ -170,10 +200,10 @@ class OnboardingViewModelTest {
             stubAccessibility(true)
             every { batteryOptimizationManager.isIgnoringBatteryOptimizations() } returns false
 
-            // A real regression this guards against: skipBattery must use the CALLER'S real
-            // accountId, not assume null - an already-signed-in device skipping battery must not
-            // be routed back through GOOGLE_SIGN_IN as if it had never signed in.
-            viewModel.skipBattery(context, accountId = "acc_1")
+            // An already-signed-in device skipping battery must not be routed back through
+            // GOOGLE_SIGN_IN as if it had never signed in.
+            stubStoredAccount("acc_1")
+            viewModel.skipBattery(context)
             advanceUntilIdle()
 
             assertEquals(OnboardingStep.DONE, viewModel.step.value)
