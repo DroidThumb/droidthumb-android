@@ -6,14 +6,15 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /**
- * The four visual states [HomeStatusIndicator] shows (plan 70 spec) — a many-to-one mapping of
- * [TransportStatus]'s real sub-states, not a 1:1 mirror of it: [TransportStatus.Idle] and
- * [TransportStatus.Connecting] both fall under [CONNECTING] alongside
- * [TransportStatus.Reconnecting], since none of them is the fixed "something is wrong" copy
- * [ERROR] carries. [PAUSED] always wins regardless of the underlying transport status — pausing
- * is the owner's own choice, not a connection outcome.
+ * The visual states [HomeStatusIndicator] shows (plan 70 spec, plus [NOT_RUNNING]) — a many-to-one
+ * mapping of [TransportStatus]'s real sub-states, not a 1:1 mirror of it: [TransportStatus.Connecting]
+ * and [TransportStatus.Reconnecting] both fall under [CONNECTING], since neither is the fixed
+ * "something is wrong" copy [ERROR] carries. [TransportStatus.Idle] is [NOT_RUNNING], never
+ * [CONNECTING]: nothing is trying to connect, so a spinner there would never finish. [PAUSED]
+ * always wins regardless of the underlying transport status — pausing is the owner's own choice,
+ * not a connection outcome.
  */
-enum class StatusBucket { CONNECTED, CONNECTING, ERROR, PAUSED }
+enum class StatusBucket { CONNECTED, CONNECTING, NOT_RUNNING, ERROR, PAUSED }
 
 fun statusBucket(
     status: TransportStatus,
@@ -22,6 +23,7 @@ fun statusBucket(
     when {
         paused -> StatusBucket.PAUSED
         status is TransportStatus.Connected -> StatusBucket.CONNECTED
+        status is TransportStatus.Idle -> StatusBucket.NOT_RUNNING
         status is TransportStatus.Rejected || status is TransportStatus.Replaced -> StatusBucket.ERROR
         else -> StatusBucket.CONNECTING
     }
@@ -46,6 +48,10 @@ fun statusText(
 
         StatusBucket.CONNECTING -> {
             if (status is TransportStatus.Reconnecting) "Reconnecting…" else "Connecting…"
+        }
+
+        StatusBucket.NOT_RUNNING -> {
+            "Not running – tap to connect"
         }
 
         StatusBucket.ERROR -> {

@@ -177,6 +177,18 @@ fun HomeScreen(
                 onPauseUntilTomorrow = transportViewModel::pauseUntilTomorrow,
                 onPauseIndefinitely = transportViewModel::pauseIndefinitely,
                 onResumeClick = transportViewModel::resume,
+                onConnectClick = {
+                    if (isAccessibilityEnabled) {
+                        transportViewModel.ensureRunning()
+                    } else {
+                        // The transport can't run without the accessibility service, so the tap
+                        // goes where the warning card above does.
+                        PermissionUtils.openAccessibilityServiceSettings(
+                            context,
+                            McpAccessibilityService::class.java,
+                        )
+                    }
+                },
             )
 
             // One-tap pause of the accessibility permission itself (16 Oct phone test: banking

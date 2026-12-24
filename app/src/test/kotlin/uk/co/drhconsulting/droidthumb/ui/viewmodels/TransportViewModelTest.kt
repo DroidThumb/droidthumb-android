@@ -1,9 +1,12 @@
 package uk.co.drhconsulting.droidthumb.ui.viewmodels
 
 import android.content.Context
+import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,6 +23,8 @@ import org.junit.jupiter.api.Test
 import uk.co.drhconsulting.droidthumb.data.model.PauseState
 import uk.co.drhconsulting.droidthumb.data.repository.SettingsRepository
 import uk.co.drhconsulting.droidthumb.services.transport.TransportAutoStart
+import uk.co.drhconsulting.droidthumb.services.transport.TransportService
+import uk.co.drhconsulting.droidthumb.services.transport.TransportStatus
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @DisplayName("TransportViewModel")
@@ -79,6 +84,50 @@ class TransportViewModelTest {
 
                 coVerify { settingsRepository.resume() }
                 coVerify { transportAutoStart.maybeStart(appContext) }
+            }
+    }
+
+    @Nested
+    @DisplayName("ensureRunning")
+    inner class EnsureRunning {
+        private fun viewModelWithStatus(status: TransportStatus): TransportViewModel {
+            mockkObject(TransportService.Companion)
+            every { TransportService.serviceStatus } returns MutableStateFlow(status)
+            return TransportViewModel(settingsRepository, transportAutoStart, appContext, testDispatcher)
+        }
+
+        @AfterEach
+        fun unmockService() {
+            unmockkObject(TransportService.Companion)
+        }
+
+        @Test
+        fun `starts the transport when it is not running`() =
+            runTest {
+                viewModelWithStatus(TransportStatus.Idle).ensureRunning()
+                advanceUntilIdle()
+
+                coVerify(exactly = 1) { transportAutoStart.maybeStart(appContext) }
+            }
+
+        @Test
+        fun `leaves a transport that is already running or retrying alone`() =
+            runTest {
+                viewModelWithStatus(TransportStatus.Reconnecting(attempt = 2, delayMs = 2_000L)).ensureRunning()
+                advanceUntilIdle()
+
+                coVerify(exactly = 0) { transportAutoStart.maybeStart(any()) }
+            }
+
+        @Test
+        fun `a refused foreground-service start does not crash the app`() =
+            runTest {
+                coEvery { transportAutoStart.maybeStart(appContext) } throws IllegalStateException("not allowed")
+
+                viewModelWithStatus(TransportStatus.Idle).ensureRunning()
+                advanceUntilIdle()
+
+                coVerify(exactly = 1) { transportAutoStart.maybeStart(appContext) }
             }
     }
 
