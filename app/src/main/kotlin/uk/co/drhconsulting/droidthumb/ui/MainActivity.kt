@@ -21,10 +21,12 @@ import uk.co.drhconsulting.droidthumb.ui.theme.DroidThumbTheme
 import uk.co.drhconsulting.droidthumb.ui.viewmodels.MainViewModel
 import uk.co.drhconsulting.droidthumb.ui.viewmodels.OnboardingStep
 import uk.co.drhconsulting.droidthumb.ui.viewmodels.OnboardingViewModel
+import uk.co.drhconsulting.droidthumb.ui.viewmodels.TransportViewModel
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
+    private val transportViewModel: TransportViewModel by viewModels()
     private lateinit var notificationPermissionLauncher: ActivityResultLauncher<String>
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -61,6 +63,9 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.refreshPermissionStatus(this)
+        // Onboarding only starts the transport on a cold start; this also covers returning to an
+        // app that stayed in memory while its connection service stopped.
+        transportViewModel.ensureRunning()
     }
 
     /**

@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -17,6 +18,7 @@ import uk.co.drhconsulting.droidthumb.di.IoDispatcher
 import uk.co.drhconsulting.droidthumb.services.transport.TransportAutoStart
 import uk.co.drhconsulting.droidthumb.services.transport.TransportService
 import uk.co.drhconsulting.droidthumb.services.transport.TransportStatus
+import uk.co.drhconsulting.droidthumb.utils.Logger
 import javax.inject.Inject
 
 @HiltViewModel
@@ -53,11 +55,30 @@ class TransportViewModel
             }
         }
 
+        /** Starts the transport if its service isn't running - on every app open, and when the owner
+         *  taps the "Not running" status. Does nothing while it is running in any state (it retries
+         *  on its own); [TransportAutoStart] still refuses while paused or without accessibility. */
+        fun ensureRunning() {
+            if (transportStatus.value !is TransportStatus.Idle) return
+            viewModelScope.launch(ioDispatcher) {
+                try {
+                    transportAutoStart.maybeStart(appContext)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: IllegalStateException) {
+                    // ForegroundServiceStartNotAllowedException (Android 12+): the app left the
+                    // foreground before this ran. The next app open tries again.
+                    Logger.w(TAG, "Could not start the transport: ${e.message}")
+                }
+            }
+        }
+
         private fun pauseUntil(resumeAtEpochMs: Long?) {
             viewModelScope.launch(ioDispatcher) { settingsRepository.pauseUntil(resumeAtEpochMs) }
         }
 
         companion object {
+            private const val TAG = "MCP:TransportViewModel"
             private const val STOP_TIMEOUT_MS = 5000L
             private const val ONE_HOUR_MS = 60 * 60 * 1000L
         }

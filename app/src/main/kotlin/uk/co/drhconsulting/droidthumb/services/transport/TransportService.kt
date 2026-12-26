@@ -37,6 +37,9 @@ class TransportService : Service() {
     @Inject
     lateinit var transportClient: DeviceTransportClient
 
+    @Inject
+    lateinit var transportAutoStart: TransportAutoStart
+
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     // Guards against a second ACTION_START (e.g. a redelivered START_STICKY intent after process
@@ -51,14 +54,42 @@ class TransportService : Service() {
         flags: Int,
         startId: Int,
     ): Int {
-        when (intent?.action) {
-            ACTION_START -> if (!started) handleStart()
+        when {
+            intent == null -> handleSystemRestart(startId)
+            intent.action == ACTION_START -> if (!started) handleStart()
         }
         return START_STICKY
     }
 
+    /** Android redelivers a `null` intent, not [ACTION_START], when it recreates a `START_STICKY`
+     *  service after killing the process. Reconnects under the same rules as every other automatic
+     *  start; otherwise stops, rather than staying alive without a connection. `stopSelf(startId)`
+     *  leaves the service up if an [ACTION_START] arrived in the meantime. */
+    private fun handleSystemRestart(startId: Int) {
+        serviceScope.launch {
+            val allowed = transportAutoStart.canStart(this@TransportService)
+            if (started) return@launch
+            if (!allowed) {
+                stopSelf(startId)
+                return@launch
+            }
+            try {
+                handleStart()
+                Logger.i(TAG, "Transport restarted after Android recreated the service")
+            } catch (e: IllegalStateException) {
+                // ForegroundServiceStartNotAllowedException (Android 12+): without the battery
+                // exemption, a background restart may not be allowed to enter the foreground.
+                Logger.e(TAG, "Could not restart the transport: ${e.message}")
+                started = false
+                _serviceStatus.value = TransportStatus.Idle
+                stopSelf(startId)
+            }
+        }
+    }
+
     private fun handleStart() {
         started = true
+        _serviceStatus.value = TransportStatus.Connecting
         createNotificationChannel()
         // Built from the un-paused default rather than a synchronous DataStore read — startForeground
         // must run within 5s of onStartCommand (service lifecycle rule), and the pauseState collector

@@ -51,13 +51,15 @@ private fun bucketColors(bucket: StatusBucket): BucketColors =
     when (bucket) {
         StatusBucket.CONNECTED -> BucketColors(Color(0xFF9FE6B8), Color(0xFF1F7A43))
         StatusBucket.CONNECTING -> BucketColors(Color(0xFFF6D98B), Color(0xFF8A6A16))
+        StatusBucket.NOT_RUNNING -> BucketColors(Color(0xFFF6D98B), Color(0xFF8A6A16))
         StatusBucket.ERROR -> BucketColors(Color(0xFFF2A3A5), Color(0xFF8A2426))
         StatusBucket.PAUSED -> BucketColors(Color(0xFFCFCFE0), Color(0xFF3A3550))
     }
 
 /**
- * Replaces the old "Remote Control" status card (plan 70 US3): a single pill showing exactly the
- * four states the spec demonstrates (Connected / Reconnecting… / the fixed error copy / Paused),
+ * Replaces the old "Remote Control" status card (plan 70 US3): a single pill showing the
+ * four states the spec demonstrates (Connected / Reconnecting… / the fixed error copy / Paused)
+ * and "Not running", where a tap starts the connection instead of offering to pause it,
  * driven by the same [TransportStatus]/[PauseState] the old card used — see
  * [statusBucket]/[statusText]. The approved mockup's status card has no "Pause" button for the
  * non-paused states, so pausing is triggered by tapping the pill itself (founder decision,
@@ -71,6 +73,7 @@ fun HomeStatusIndicator(
     onPauseUntilTomorrow: () -> Unit,
     onPauseIndefinitely: () -> Unit,
     onResumeClick: () -> Unit,
+    onConnectClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val paused = pauseState.isEffectivePause(System.currentTimeMillis())
@@ -92,7 +95,9 @@ fun HomeStatusIndicator(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
                 .background(colors.background)
-                .clickable(enabled = !paused) { showPauseOptions = true }
+                .clickable(enabled = !paused) {
+                    if (bucket == StatusBucket.NOT_RUNNING) onConnectClick() else showPauseOptions = true
+                }
                 .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

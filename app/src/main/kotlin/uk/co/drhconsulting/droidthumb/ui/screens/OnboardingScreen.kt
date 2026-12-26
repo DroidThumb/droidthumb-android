@@ -60,11 +60,10 @@ fun OnboardingScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val step by onboardingViewModel.step.collectAsStateWithLifecycle()
-    val accountId by accountViewModel.accountId.collectAsStateWithLifecycle()
     val signInState by accountViewModel.signInState.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
-        onboardingViewModel.refresh(context, accountId)
+        onboardingViewModel.refresh(context)
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -72,7 +71,7 @@ fun OnboardingScreen(
             LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_RESUME) {
                     mainViewModel.refreshPermissionStatus(context)
-                    onboardingViewModel.refresh(context, accountId)
+                    onboardingViewModel.refresh(context)
                 }
             }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -109,7 +108,7 @@ fun OnboardingScreen(
                 OnboardingStep.BATTERY -> {
                     BatteryStep(
                         onAllowClick = { mainViewModel.requestBatteryOptimizationExemption() },
-                        onSkipClick = { onboardingViewModel.skipBattery(context, accountId) },
+                        onSkipClick = { onboardingViewModel.skipBattery(context) },
                     )
                 }
 

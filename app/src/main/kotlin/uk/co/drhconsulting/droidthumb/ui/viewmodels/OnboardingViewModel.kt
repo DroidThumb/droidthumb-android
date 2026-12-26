@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import uk.co.drhconsulting.droidthumb.data.repository.SettingsRepository
 import uk.co.drhconsulting.droidthumb.services.accessibility.McpAccessibilityService
 import uk.co.drhconsulting.droidthumb.services.power.BatteryOptimizationManager
 import uk.co.drhconsulting.droidthumb.services.transport.TransportAutoStart
@@ -50,6 +51,7 @@ class OnboardingViewModel
     constructor(
         private val batteryOptimizationManager: BatteryOptimizationManager,
         private val transportAutoStart: TransportAutoStart,
+        private val settingsRepository: SettingsRepository,
     ) : ViewModel() {
         private val _step = MutableStateFlow(OnboardingStep.LOADING)
         val step: StateFlow<OnboardingStep> = _step.asStateFlow()
@@ -60,35 +62,33 @@ class OnboardingViewModel
          *  since nothing else here remembers "the owner chose not to" rather than "never asked". */
         private var batterySkippedThisSession = false
 
-        /** `accountId` comes from [AccountViewModel][uk.co.drhconsulting.droidthumb.ui.viewmodels.AccountViewModel]
-         *  (its own settings-backed state, already restored on a relaunch) - without it, a device
-         *  that signed in in a previous session would show the sign-in step again on every cold
-         *  start, since nothing else here remembers that it's already done. */
-        fun refresh(
-            context: Context,
-            accountId: String?,
-        ) {
-            val accessibilityEnabled =
-                PermissionUtils.isAccessibilityServiceEnabled(context, McpAccessibilityService::class.java)
-            val batteryIgnored = batteryOptimizationManager.isIgnoringBatteryOptimizations()
+        /** Re-evaluates every step. The account is read from storage here, not passed in by the UI:
+         *  the UI's copy of it is `null` until storage has loaded, so a cold start used to decide
+         *  "not signed in" and show the sign-in step to a device that was. [step] stays at
+         *  [OnboardingStep.LOADING] until the stored value is known. */
+        fun refresh(context: Context) {
+            viewModelScope.launch {
+                val accountId = settingsRepository.getAccountId()
+                val accessibilityEnabled =
+                    PermissionUtils.isAccessibilityServiceEnabled(context, McpAccessibilityService::class.java)
+                val batteryIgnored = batteryOptimizationManager.isIgnoringBatteryOptimizations()
 
-            val wasDone = _step.value == OnboardingStep.DONE
-            _step.value =
-                when {
-                    !accessibilityEnabled -> OnboardingStep.ACCESSIBILITY
-                    !batteryIgnored && !batterySkippedThisSession -> OnboardingStep.BATTERY
-                    accountId != null -> OnboardingStep.DONE
-                    wasDone -> OnboardingStep.DONE
-                    else -> OnboardingStep.GOOGLE_SIGN_IN
-                }
-            // The transport connects on device identity alone, not the account (sign_in is
-            // sent *over* an already-connected transport, so gating this on accountId would
-            // deadlock sign-in) - runs on every refresh once accessibility is enabled, covering
-            // both the first time that becomes true and every later cold start
-            // (TransportAutoStart.maybeStart is idempotent - TransportService's own `started`
-            // guard no-ops a redundant start).
-            if (accessibilityEnabled) {
-                viewModelScope.launch { transportAutoStart.maybeStart(context) }
+                val wasDone = _step.value == OnboardingStep.DONE
+                _step.value =
+                    when {
+                        !accessibilityEnabled -> OnboardingStep.ACCESSIBILITY
+                        !batteryIgnored && !batterySkippedThisSession -> OnboardingStep.BATTERY
+                        accountId != null -> OnboardingStep.DONE
+                        wasDone -> OnboardingStep.DONE
+                        else -> OnboardingStep.GOOGLE_SIGN_IN
+                    }
+                // The transport connects on device identity alone, not the account (sign_in is
+                // sent *over* an already-connected transport, so gating this on accountId would
+                // deadlock sign-in) - runs on every refresh once accessibility is enabled, covering
+                // both the first time that becomes true and every later cold start
+                // (TransportAutoStart.maybeStart is idempotent - TransportService's own `started`
+                // guard no-ops a redundant start).
+                if (accessibilityEnabled) transportAutoStart.maybeStart(context)
             }
         }
 
@@ -105,16 +105,10 @@ class OnboardingViewModel
          *  to grant, must be able to move on without allowing it; [HomeScreen]'s own non-blocking
          *  reminder (same `isBatteryOptimizationIgnored` check `refresh` reads) is where this gets
          *  revisited later, not a forced gate here. `refresh` re-evaluates every step on its own
-         *  terms right after this, which is what actually advances past [OnboardingStep.BATTERY] -
-         *  [accountId] must be the caller's own real current value (same as its own `refresh` call),
-         *  not assumed `null`: an already-signed-in device skipping battery must land on `DONE`,
-         *  not get routed back through `GOOGLE_SIGN_IN` as if it had never signed in. */
-        fun skipBattery(
-            context: Context,
-            accountId: String?,
-        ) {
+         *  terms right after this, which is what actually advances past [OnboardingStep.BATTERY]. */
+        fun skipBattery(context: Context) {
             batterySkippedThisSession = true
-            refresh(context, accountId)
+            refresh(context)
         }
 
         fun markSignedIn() {

@@ -26,12 +26,21 @@ class StatusBucketTest {
     }
 
     @Test
-    fun `idle and connecting also map to CONNECTING, with the connecting copy`() {
-        assertEquals(StatusBucket.CONNECTING, statusBucket(TransportStatus.Idle, paused = false))
-        assertEquals(StatusBucket.CONNECTING, statusBucket(TransportStatus.Connecting, paused = false))
+    fun `connecting maps to CONNECTING with the connecting copy`() {
+        val bucket = statusBucket(TransportStatus.Connecting, paused = false)
+
+        assertEquals(StatusBucket.CONNECTING, bucket)
+        assertEquals("Connecting…", statusText(bucket, TransportStatus.Connecting, resumeAtEpochMs = null))
+    }
+
+    @Test
+    fun `idle maps to NOT_RUNNING, never to an endless connecting state`() {
+        val bucket = statusBucket(TransportStatus.Idle, paused = false)
+
+        assertEquals(StatusBucket.NOT_RUNNING, bucket)
         assertEquals(
-            "Connecting…",
-            statusText(StatusBucket.CONNECTING, TransportStatus.Idle, resumeAtEpochMs = null),
+            "Not running – tap to connect",
+            statusText(bucket, TransportStatus.Idle, resumeAtEpochMs = null),
         )
     }
 
